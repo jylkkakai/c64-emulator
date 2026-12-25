@@ -1,0 +1,408 @@
+//! Memory banking: the 6510's I/O port, the PLA, and everything on the CPU's bus.
+
+use crate::bus::Bus;
+use crate::cia::{Cia, CiaModel};
+use crate::keyboard::Keyboard;
+use crate::machine::TOD_PERIOD;
+use crate::vic::Vic;
+
+pub const LORAM: u8 = 0x01;
+pub const HIRAM: u8 = 0x02;
+pub const CHAREN: u8 = 0x04;
+
+/// System ROM images.
+#[derive(Clone)]
+pub struct Roms {
+    pub basic: Box<[u8; 0x2000]>,
+    pub kernal: Box<[u8; 0x2000]>,
+    pub character: Box<[u8; 0x1000]>,
+}
+
+/// A cartridge without bank switching. The lines are active low, so false means asserted.
+#[derive(Clone)]
+pub struct Cartridge {
+    pub exrom: bool,
+    pub game: bool,
+    /// Seen at $8000.
+    pub roml: Box<[u8; 0x2000]>,
+    /// Seen at $A000, or at $E000 in Ultimax mode.
+    pub romh: Box<[u8; 0x2000]>,
+}
+
+/// What the PLA selects for an address.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Area {
+    Ram,
+    Basic,
+    Kernal,
+    Character,
+    Io,
+    RomL,
+    RomH,
+    /// Nothing answers.
+    Open,
+}
+
+/// The PLA's decision for a CPU read. `port` holds the levels of LORAM, HIRAM and CHAREN;
+/// `exrom` and `game` are the cartridge lines, true when no cartridge pulls them low.
+pub fn decode(addr: u16, port: u8, exrom: bool, game: bool) -> Area {
+    let loram = port & LORAM != 0;
+    let hiram = port & HIRAM != 0;
+    let charen = port & CHAREN != 0;
+
+    if exrom && !game {
+        return match addr >> 12 {
+            0x0 => Area::Ram,
+            0x8 | 0x9 => Area::RomL,
+            0xD => Area::Io,
+            0xE | 0xF => Area::RomH,
+            _ => Area::Open,
+        };
+    }
+    match addr >> 12 {
+        0x8 | 0x9 if loram && hiram && !exrom => Area::RomL,
+        0xA | 0xB if hiram && !game => Area::RomH,
+        0xA | 0xB if hiram && loram => Area::Basic,
+        0xD if !hiram && !loram => Area::Ram,
+        0xD if charen => Area::Io,
+        // With a 16K cartridge, LORAM alone doesn't bring in the character ROM.
+        0xD if !hiram && !game => Area::Ram,
+        0xD => Area::Character,
+        0xE | 0xF if hiram => Area::Kernal,
+        _ => Area::Ram,
+    }
+}
+
+/// The 6510's I/O port at addresses 0 and 1.
+#[derive(Clone, Debug)]
+struct CpuPort {
+    ddr: u8,
+    data: u8,
+    /// Charge left on the unconnected pins after they stop being outputs.
+    floating: u8,
+    /// Cycle at which each floating pin has discharged.
+    fades_at: [u64; 8],
+}
+
+impl CpuPort {
+    /// Pins with nothing attached: 3 is the cassette output, 6 and 7 aren't bonded out.
+    const FLOATING: u8 = 0xC8;
+    /// LORAM, HIRAM and CHAREN have pull-ups, and so does cassette sense (no key pressed).
+    /// Bit 5, cassette motor, is pulled low instead.
+    const PULLED_UP: u8 = 0x17;
+    /// About a third of a second. Real chips vary a lot with temperature.
+    const FADE_CYCLES: u64 = 350_000;
+
+    fn new() -> Self {
+        CpuPort {
+            ddr: 0,
+            data: 0,
+            floating: 0,
+            fades_at: [0; 8],
+        }
+    }
+
+    fn write_ddr(&mut self, value: u8, now: u64) {
+        let released = self.ddr & !value & Self::FLOATING;
+        self.floating = self.floating & !released | self.data & released;
+        for (bit, fades_at) in self.fades_at.iter_mut().enumerate() {
+            if released & 1 << bit != 0 {
+                *fades_at = now + Self::FADE_CYCLES;
+            }
+        }
+        self.ddr = value;
+    }
+
+    fn read_data(&self, now: u64) -> u8 {
+        let mut inputs = Self::PULLED_UP;
+        for (bit, &fades_at) in self.fades_at.iter().enumerate() {
+            if now < fades_at {
+                inputs |= self.floating & 1 << bit;
+            }
+        }
+        self.data & self.ddr | inputs & !self.ddr
+    }
+
+    /// Levels of LORAM, HIRAM and CHAREN.
+    fn banking(&self) -> u8 {
+        (self.data | !self.ddr) & 0x07
+    }
+}
+
+/// Everything the CPU can reach.
+pub struct Memory {
+    pub ram: Box<[u8; 0x10000]>,
+    pub keyboard: Keyboard,
+    pub cia1: Cia,
+    pub cia2: Cia,
+    pub(crate) vic: Vic,
+    pub(crate) cycle: u64,
+    roms: Roms,
+    cartridge: Option<Cartridge>,
+    color_ram: Box<[u8; 0x400]>,
+    port: CpuPort,
+    /// Last value on the data bus, seen when nothing answers a read.
+    data_bus: u8,
+}
+
+impl Memory {
+    pub(crate) fn new(roms: Roms, cartridge: Option<Cartridge>, model: CiaModel) -> Self {
+        Memory {
+            ram: Box::new([0; 0x10000]),
+            keyboard: Keyboard::default(),
+            cia1: Cia::new(model, TOD_PERIOD),
+            cia2: Cia::new(model, TOD_PERIOD),
+            vic: Vic::new(),
+            cycle: 0,
+            roms,
+            cartridge,
+            color_ram: Box::new([0; 0x400]),
+            port: CpuPort::new(),
+            data_bus: 0,
+        }
+    }
+
+    /// The RESET line: RAM keeps its contents, everything else starts over.
+    pub(crate) fn reset(&mut self, model: CiaModel) {
+        self.cia1 = Cia::new(model, TOD_PERIOD);
+        self.cia2 = Cia::new(model, TOD_PERIOD);
+        self.vic = Vic::new();
+        self.port = CpuPort::new();
+    }
+
+    /// What the CPU currently sees at an address.
+    pub fn area(&self, addr: u16) -> Area {
+        let (exrom, game) = self
+            .cartridge
+            .as_ref()
+            .map_or((true, true), |c| (c.exrom, c.game));
+        decode(addr, self.port.banking(), exrom, game)
+    }
+
+    fn read_io(&mut self, addr: u16) -> u8 {
+        match addr >> 8 & 0x0F {
+            0x0..=0x3 => self.vic.read(addr as u8),
+            // SID, from phase 5.
+            0x4..=0x7 => 0,
+            0x8..=0xB => self.color_ram[(addr & 0x3FF) as usize] | self.data_bus & 0xF0,
+            0xC => {
+                let outputs = (self.cia1.output_a(), self.cia1.output_b());
+                let (a, b) = self.keyboard.lines(outputs.0, outputs.1);
+                self.cia1.read(addr as u8, a, b)
+            }
+            0xD => {
+                let (a, b) = (self.cia2.output_a(), self.cia2.output_b());
+                self.cia2.read(addr as u8, serial_bus_lines(a), b)
+            }
+            _ => self.data_bus,
+        }
+    }
+
+    fn write_io(&mut self, addr: u16, value: u8) {
+        match addr >> 8 & 0x0F {
+            0x0..=0x3 => self.vic.write(addr as u8, value),
+            0x8..=0xB => self.color_ram[(addr & 0x3FF) as usize] = value & 0x0F,
+            0xC => self.cia1.write(addr as u8, value),
+            0xD => self.cia2.write(addr as u8, value),
+            _ => {}
+        }
+    }
+}
+
+/// CIA 2 port A with nothing on the serial bus: the CLK and DATA inputs (bits 6 and 7) see the
+/// computer's own outputs (bits 4 and 5) inverted.
+fn serial_bus_lines(outputs: u8) -> u8 {
+    outputs & (!(outputs << 2) & 0xC0 | 0x3F)
+}
+
+impl Bus for Memory {
+    fn read(&mut self, addr: u16) -> u8 {
+        let offset = (addr & 0x1FFF) as usize;
+        let value = match self.area(addr) {
+            Area::Ram => match addr {
+                0 => self.port.ddr,
+                1 => self.port.read_data(self.cycle),
+                _ => self.ram[addr as usize],
+            },
+            Area::Basic => self.roms.basic[offset],
+            Area::Kernal => self.roms.kernal[offset],
+            Area::Character => self.roms.character[offset & 0xFFF],
+            Area::Io => self.read_io(addr),
+            Area::RomL => self
+                .cartridge
+                .as_ref()
+                .map_or(self.data_bus, |c| c.roml[offset]),
+            Area::RomH => self
+                .cartridge
+                .as_ref()
+                .map_or(self.data_bus, |c| c.romh[offset]),
+            Area::Open => self.data_bus,
+        };
+        self.data_bus = value;
+        value
+    }
+
+    fn write(&mut self, addr: u16, value: u8) {
+        self.data_bus = value;
+        let ultimax = self.cartridge.as_ref().is_some_and(|c| c.exrom && !c.game);
+        match self.area(addr) {
+            Area::Io => self.write_io(addr, value),
+            Area::Open | Area::RomL | Area::RomH if ultimax => {}
+            // Writes to ROM reach the RAM underneath.
+            _ => {
+                match addr {
+                    0 => self.port.write_ddr(value, self.cycle),
+                    1 => self.port.data = value,
+                    _ => {}
+                }
+                self.ram[addr as usize] = value;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const REGIONS: [u16; 6] = [0x0000, 0x1000, 0x8000, 0xA000, 0xD000, 0xE000];
+
+    /// The published PLA table: all 32 combinations of the five lines. Columns are the areas
+    /// at $0000, $1000, $8000, $A000, $D000 and $E000. Letters: r RAM, b BASIC, k KERNAL,
+    /// c character ROM, i I/O, l ROML, h ROMH, - open.
+    #[test]
+    fn decodes_all_banking_modes() {
+        // Indexed by CHAREN:HIRAM:LORAM.
+        let no_cartridge = [
+            "rrrrrr", "rrrrcr", "rrrrck", "rrrbck", "rrrrrr", "rrrrir", "rrrrik", "rrrbik",
+        ];
+        let cartridge_8k = [
+            "rrrrrr", "rrrrcr", "rrrrck", "rrlbck", "rrrrrr", "rrrrir", "rrrrik", "rrlbik",
+        ];
+        let cartridge_16k = [
+            "rrrrrr", "rrrrrr", "rrrhck", "rrlhck", "rrrrrr", "rrrrir", "rrrhik", "rrlhik",
+        ];
+        let ultimax = ["r-l-ih"; 8];
+
+        for (exrom, game, table) in [
+            (true, true, no_cartridge),
+            (false, true, cartridge_8k),
+            (false, false, cartridge_16k),
+            (true, false, ultimax),
+        ] {
+            for (port, expected) in table.iter().enumerate() {
+                let areas: String = REGIONS
+                    .iter()
+                    .map(|&start| {
+                        let area = decode(start, port as u8, exrom, game);
+                        let last = if start == 0 { 0xFFF } else { start | 0xFFF };
+                        assert_eq!(decode(last, port as u8, exrom, game), area);
+                        match area {
+                            Area::Ram => 'r',
+                            Area::Basic => 'b',
+                            Area::Kernal => 'k',
+                            Area::Character => 'c',
+                            Area::Io => 'i',
+                            Area::RomL => 'l',
+                            Area::RomH => 'h',
+                            Area::Open => '-',
+                        }
+                    })
+                    .collect();
+                assert_eq!(&areas, expected, "port {port}, EXROM {exrom}, GAME {game}");
+            }
+        }
+    }
+
+    fn memory(cartridge: Option<Cartridge>) -> Memory {
+        let roms = Roms {
+            basic: Box::new([0xBA; 0x2000]),
+            kernal: Box::new([0xEE; 0x2000]),
+            character: Box::new([0xCC; 0x1000]),
+        };
+        Memory::new(roms, cartridge, CiaModel::Mos6526)
+    }
+
+    #[test]
+    fn port_switches_roms_and_writes_go_underneath() {
+        let mut m = memory(None);
+        // After reset the port pins are inputs, pulled high.
+        assert_eq!((m.read(0xA000), m.read(0xE000)), (0xBA, 0xEE));
+        m.write(0xA000, 1);
+        m.write(0xE000, 2);
+        assert_eq!((m.read(0xA000), m.read(0xE000)), (0xBA, 0xEE));
+        m.write(1, 0x33);
+        m.write(0, 0x2F);
+        assert_eq!(m.read(0xD000), 0xCC);
+        m.write(0xD000, 3);
+        m.write(1, 0x30);
+        assert_eq!((m.read(0xA000), m.read(0xD000), m.read(0xE000)), (1, 3, 2));
+    }
+
+    #[test]
+    fn color_ram_is_four_bits_wide() {
+        let mut m = memory(None);
+        m.write(0xD800, 0xFF);
+        m.write(0xDBFF, 0x05);
+        assert_eq!((m.read(0xD800) & 0x0F, m.read(0xDBFF) & 0x0F), (0x0F, 0x05));
+        assert_eq!(m.ram[0xD800], 0);
+    }
+
+    #[test]
+    fn cartridges_appear() {
+        let cartridge = |exrom, game| {
+            Some(Cartridge {
+                exrom,
+                game,
+                roml: Box::new([0x11; 0x2000]),
+                romh: Box::new([0x22; 0x2000]),
+            })
+        };
+        let mut m = memory(cartridge(false, false));
+        assert_eq!(
+            (m.read(0x8000), m.read(0xBFFF), m.read(0xE000)),
+            (0x11, 0x22, 0xEE)
+        );
+        m.write(0x8000, 5);
+        assert_eq!(m.ram[0x8000], 5);
+
+        let mut m = memory(cartridge(true, false));
+        assert_eq!((m.read(0x8000), m.read(0xFFFF)), (0x11, 0x22));
+        m.write(0x5000, 5);
+        assert_eq!(m.ram[0x5000], 0);
+    }
+
+    #[test]
+    fn unconnected_port_pins_fade() {
+        let mut m = memory(None);
+        m.write(0, 0xFF);
+        m.write(1, 0xFF);
+        m.write(0, 0x00);
+        assert_eq!(m.read(1), 0xDF);
+        m.cycle += CpuPort::FADE_CYCLES;
+        assert_eq!(m.read(1), 0x17);
+    }
+
+    #[test]
+    fn keyboard_is_read_through_cia1() {
+        let mut m = memory(None);
+        m.keyboard.set_key(1, 2, true); // A
+        m.write(0xDC02, 0xFF);
+        m.write(0xDC00, 0xFD);
+        assert_eq!(m.read(0xDC01), 0xFB);
+        m.write(0xDC00, 0xFE);
+        assert_eq!(m.read(0xDC01), 0xFF);
+    }
+
+    #[test]
+    fn empty_serial_bus_echoes_our_outputs() {
+        let mut m = memory(None);
+        m.write(0xDD02, 0x3F);
+        m.write(0xDD00, 0x07);
+        assert_eq!(m.read(0xDD00), 0xC7);
+        m.write(0xDD00, 0x17);
+        assert_eq!(m.read(0xDD00), 0x97);
+        m.write(0xDD00, 0x27);
+        assert_eq!(m.read(0xDD00), 0x67);
+    }
+}

@@ -19,7 +19,7 @@ Each phase ends with a check that must pass before the next one starts.
 |---|---|---|---|
 | 0 | Rust setup, project skeleton, headless runner | `cargo test` runs | done |
 | 1 | Cycle-stepped 6510 core, including illegal opcodes | Dormann's functional test and the SingleStepTests per-cycle bus checks pass | done |
-| 2 | 6510 I/O port, memory banking, CIA timers and interrupts, keyboard matrix | Unit tests cover all banking modes; the CPU and basic CIA parts of the Lorenz suite pass | |
+| 2 | 6510 I/O port, memory banking, CIA timers and interrupts, keyboard matrix | Unit tests cover all banking modes; the CPU and basic CIA parts of the Lorenz suite pass | done |
 | 3 | VIC-II text mode, raster interrupts, badlines, window | Boots to `READY.`; a typed BASIC program gives the right output | |
 | 4 | Sprites, scrolling, bitmap modes, collisions, joystick, `.prg` loading | Selected VICE test programs match their reference images; a few simple games are playable | |
 | 5 | SID voices, envelopes, approximate filter, audio output | Register-level tests pass; pitch is measured from rendered audio; a listening check | |
@@ -38,10 +38,10 @@ Phases 0-5 give the basic version. Phases 6-7 are open-ended.
 
 ## Needed from outside the repository
 
-- **ROMs:** BASIC, KERNAL and character ROMs from phase 3 (some Lorenz tests in phase 2
-  also use the KERNAL), plus a 1541 ROM for phase 6. They go in `roms/`, which Git ignores.
+- **ROMs:** BASIC, KERNAL and character ROMs from phase 3 (one Lorenz
+  test, `mmufetch`, also needs them), plus a 1541 ROM for phase 6. They go in `roms/`, which Git ignores.
 - **VICE:** optional, useful as a reference from phase 3.
-- **CPU test suites:** `scripts/fetch-test-data.ps1` downloads them to `test-data/`, which
+- **Test suites:** `scripts/fetch-test-data.ps1` downloads them to `test-data/`, which
   Git ignores.
 
 ## Known CPU gaps (for phase 7)
@@ -53,6 +53,16 @@ The phase 1 suites can't check these, so they need C64-specific tests:
 - ANE and LXA depend on a constant that varies between real chips. We use 0xEE.
 - Interrupts arriving while RDY holds the CPU are sampled on every held cycle. That is
   untested against real C64 behaviour.
+
+## Known CIA and memory gaps
+
+- The VIC-II is a placeholder with registers and a raster counter, until phase 3.
+- The old CIA loses a timer B interrupt if its interrupt register is read at just the wrong
+  moment. This isn't modelled.
+- The serial register only produces its completion interrupt; the CNT and SP pins aren't
+  modelled.
+- The time-of-day clock has only our own unit tests behind it.
+- Cartridges work without bank switching only.
 
 ## Commands
 

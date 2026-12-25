@@ -2,4 +2,9 @@
 //! same input always produces the same output.
 
 pub mod bus;
+pub mod cia;
 pub mod cpu;
+pub mod keyboard;
+pub mod machine;
+pub mod memory;
+mod vic;
