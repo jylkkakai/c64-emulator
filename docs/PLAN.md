@@ -24,7 +24,7 @@ Each phase ends with a check that must pass before the next one starts.
 | 4 | Sprites, scrolling, bitmap modes, collisions, joystick, `.prg` loading | Selected VICE test programs match their reference images; a few simple games are playable | done |
 | 5 | SID voices, envelopes, approximate filter, audio output | Register-level tests pass; pitch is measured from rendered audio; a listening check | done |
 | 6 | `.d64` images and cycle-level 1541 emulation | Standard loading works, then a selection of fast loaders | done |
-| 7 | Accuracy: VIC-II and CIA edge cases, SID filter | The VICE test pass rate rises without regressions | CPU, CIA and interrupts done; VIC-II and SID open |
+| 7 | Accuracy: VIC-II and CIA edge cases, SID filter | The VICE test pass rate rises without regressions | CPU, CIA, interrupts and VIC-II done; SID open |
 
 Phases 0-5 give the basic version. Phases 6-7 are open-ended.
 
@@ -54,16 +54,20 @@ and the SingleStepTests cover the same ground.
 
 ## Known VIC-II gaps
 
-152 of the 168 VICE programs in `crates/c64-core/tests/vice-vicii.txt` pass. The other 16 are in
-`vice-vicii-failing.txt`; the test reports when one of them starts to pass:
+162 of the 168 VICE programs in `crates/c64-core/tests/vice-vicii.txt` pass. In the other six, the
+reference picture disagrees with the program, another program or the 6569:
 
-- `colorfetchbug` (5): a forced badline starts two cycles later than in the reference pictures.
-  The cause isn't known.
-- `videomode`, `vicii_timing` and `modesplit` (9): a few pixels where the graphics mode changes in
-  the middle of a line.
-- `sbsprf24-164` and `test-136-2a` (2): data of sprites shown in the side border.
+- `videomode-w`: the picture has the KERNAL's colours where the program sets its own.
+- `videomode-v` and `-y`: the same mode change in the same state looks different in each, by one
+  pixel. We follow `-v`, which four more programs agree with. `-v` also has a character that no
+  byte in multicolour mode can give.
+- `videomode-x`: two pixels show a byte of the test's own code, with another value than it has.
+- `colorfetchbug/main`: expects the normal idle address where a badline starts, but `vsp-tester`
+  needs a disturbed one.
+- `test-136-2a`: its readme says that the picture is right for the newer 8565, not for the 6569.
 
-Only the PAL 6569 is modelled. The later 8565 differs in some of these details.
+Only the PAL 6569 is modelled. The later 8565 differs in some of these details, and even chips of
+the same type vary by a pixel in how fast the mode changes.
 
 ## Known SID gaps
 

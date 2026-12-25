@@ -111,11 +111,18 @@ impl Vic {
                 }
                 5 => {
                     p.multicolor = multicolor;
-                    p.mode_1 &= control_1 | ECM;
+                    if p.mode_1 & ECM != 0 {
+                        p.mode_1 &= control_1 | ECM;
+                    }
                 }
-                6 => p.mode_1 &= control_1,
-                7 => p.multicolor_shift |= multicolor,
-                0 => p.multicolor_shift = p.multicolor,
+                6 => p.mode_1 = control_1,
+                7 if multicolor => {
+                    // Pairs of bits count from the next pixel, wherever the cell started.
+                    p.color_phase &= p.multicolor_shift;
+                    p.multicolor_shift = true;
+                }
+                7 if p.mode_1 & ECM == 0 => p.multicolor_shift = false,
+                0 => p.multicolor_shift &= p.multicolor,
                 _ => {}
             }
             if i == p.x_scroll {
@@ -149,18 +156,19 @@ impl Vic {
 
     /// Moves the fetched cells one step towards the shift register.
     fn next_cell(&mut self) {
+        // The fetch has already moved on to the next position.
+        let index = self.buffer_index().wrapping_sub(1);
         let p = &mut self.pixels;
         p.waiting[1] = p.waiting[0];
         if (16..=55).contains(&self.cycle) && !self.vertical_border {
-            let column = self.cycle as usize - 16;
             p.waiting[0] = Cell {
                 pattern: self.pattern,
                 char: 0,
                 color: 0,
             };
             if self.display {
-                p.waiting[0].char = self.chars[column];
-                p.waiting[0].color = self.colors[column];
+                p.waiting[0].char = self.chars[index];
+                p.waiting[0].color = self.colors[index];
             }
             p.x_scroll = self.registers[CONTROL_2] as usize & 7;
         } else {

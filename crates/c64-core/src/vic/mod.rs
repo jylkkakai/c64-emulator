@@ -51,10 +51,14 @@ pub(crate) struct VicBus<'a> {
 }
 
 impl VicBus<'_> {
+    /// The character ROM shows up in banks 0 and 2.
+    fn is_character_rom(&self, addr: u16) -> bool {
+        self.bank & 1 == 0 && addr & 0x3000 == 0x1000
+    }
+
     fn read(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
-        // The character ROM shows up in banks 0 and 2.
-        if self.bank & 1 == 0 && addr & 0x3000 == 0x1000 {
+        if self.is_character_rom(addr) {
             self.character[(addr & 0xFFF) as usize]
         } else {
             self.ram[(self.bank as usize) << 14 | addr as usize]
@@ -219,6 +223,23 @@ impl Vic {
     }
 
     pub(crate) fn read(&mut self, register: u8) -> u8 {
+        let value = self.read_register(register);
+        self.see_cpu_access(value);
+        value
+    }
+
+    /// A sprite without an access of its own latches what passes on the bus, which is the CPU
+    /// reading or writing the chip.
+    fn see_cpu_access(&mut self, value: u8) {
+        if let Some((n, _)) = self.sprite_slot()
+            && !(self.sprites[n].dma && self.ba_low > 3)
+        {
+            let data = &mut self.sprites[n].data;
+            *data = *data & 0xFF_FF00 | value as u32;
+        }
+    }
+
+    fn read_register(&mut self, register: u8) -> u8 {
         let register = register & 0x3F;
         let value = self.registers[register as usize];
         match register {
@@ -244,6 +265,7 @@ impl Vic {
     }
 
     pub(crate) fn write(&mut self, register: u8, value: u8) {
+        self.see_cpu_access(value);
         let register = (register & 0x3F) as usize;
         match register {
             0x13 | 0x14 | 0x1E | 0x1F => return,
@@ -374,10 +396,19 @@ impl Vic {
                 value
             }
             16..=55 => {
-                let mut addr = self.pattern_address(self.registers[CONTROL_1]);
-                if self.old_control_1 & !self.registers[CONTROL_1] & BMM != 0 {
-                    // Bitmap mode ends between the two halves of the address.
-                    addr = addr & 0x3F00 | self.pattern_address(self.old_control_1) & 0xFF;
+                let control_1 = self.registers[CONTROL_1];
+                let mut addr = self.pattern_address(control_1);
+                // In the cycle after a mode ends, some address lines still have their old state.
+                // RAM latches them early in the cycle, and the ROM follows them to the end.
+                let ending = self.old_control_1 & !control_1;
+                let rom = bus.is_character_rom(addr);
+                if ending & BMM != 0 {
+                    let old = self.pattern_address(self.old_control_1);
+                    addr = if rom { addr & 0x3F00 | old & 0xFF } else { old };
+                }
+                let multicolor = self.registers[CONTROL_2] & MCM != 0;
+                if ending & ECM != 0 && (rom || multicolor) {
+                    addr &= 0x39FF;
                 }
                 self.pattern = bus.read(addr);
                 if self.display {
@@ -389,9 +420,14 @@ impl Vic {
         }
     }
 
+    /// Position in the line buffer. Like VC it only advances in display state, so it lags behind
+    /// the column when a badline starts late.
+    fn buffer_index(&self) -> usize {
+        (self.vc.wrapping_sub(self.vc_base) & 0x3FF) as usize
+    }
+
     /// Address of the next eight pixels.
     fn pattern_address(&self, control_1: u8) -> u16 {
-        let column = self.cycle as usize - 16;
         let mut addr = if !self.display {
             // A badline that starts in this very cycle disturbs the idle address.
             if self.badline_condition() {
@@ -403,7 +439,7 @@ impl Vic {
             (self.registers[POINTERS] as u16 & 0x08) << 10 | self.vc << 3 | self.rc as u16
         } else {
             let base = (self.registers[POINTERS] as u16 & 0x0E) << 10;
-            base | (self.chars[column] as u16) << 3 | self.rc as u16
+            base | (self.chars[self.buffer_index()] as u16) << 3 | self.rc as u16
         };
         if control_1 & ECM != 0 {
             addr &= 0x39FF;
@@ -435,13 +471,13 @@ impl Vic {
                 }
             }
         } else if self.badline && (15..=54).contains(&self.cycle) {
-            let column = self.cycle as usize - 15;
+            let index = self.buffer_index();
             if owns_bus {
-                self.chars[column] = bus.read(self.screen_base() | self.vc);
-                self.colors[column] = bus.color_ram[self.vc as usize];
+                self.chars[index] = bus.read(self.screen_base() | self.vc);
+                self.colors[index] = bus.color_ram[self.vc as usize];
             } else {
-                self.chars[column] = 0xFF;
-                self.colors[column] = bus.cpu_data & 0x0F;
+                self.chars[index] = 0xFF;
+                self.colors[index] = bus.cpu_data & 0x0F;
             }
         }
     }
