@@ -1,0 +1,17 @@
+# Programs from vice-vicii.txt that don't pass yet. docs/PLAN.md says what is missing.
+colorfetchbug/bitmap.prg
+colorfetchbug/main.prg
+colorfetchbug/main2.prg
+colorfetchbug/main3.prg
+colorfetchbug/main4.prg
+sb_sprite_fetch/sbsprf24-164.prg
+split-tests/modesplit/modesplit.prg
+spritefetchbug/test-136-2a.prg
+vicii_timing/vicii_reg_timing-a5.prg
+vicii_timing/vicii_reg_timing-ff.prg
+vicii_timing/vicii_reg_timing.prg
+videomode/videomode-v.prg
+videomode/videomode-w.prg
+videomode/videomode-x.prg
+videomode/videomode-y.prg
+videomode/videomode2.prg

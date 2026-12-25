@@ -143,8 +143,9 @@ pub struct Memory {
     cartridge: Option<Cartridge>,
     color_ram: Box<[u8; 0x400]>,
     port: CpuPort,
-    /// Last value on the data bus, seen when nothing answers a read.
-    data_bus: u8,
+    /// Last value written to $D7FF. Nothing is there on a real C64, but the VICE test programs
+    /// report their result through it.
+    pub debug_register: Option<u8>,
 }
 
 impl Memory {
@@ -161,7 +162,7 @@ impl Memory {
             cartridge,
             color_ram: Box::new([0; 0x400]),
             port: CpuPort::new(),
-            data_bus: 0,
+            debug_register: None,
         }
     }
 
@@ -174,7 +175,8 @@ impl Memory {
     }
 
     /// Runs the chips, but not the CPU, for one cycle.
-    pub(crate) fn tick_chips(&mut self) {
+    pub(crate) fn tick_chips(&mut self, pc: u16) {
+        self.update_light_pen();
         self.cia1.tick();
         self.cia2.tick();
         self.vic.tick(&VicBus {
@@ -182,7 +184,20 @@ impl Memory {
             character: &self.roms.character,
             color_ram: &self.color_ram,
             bank: self.vic_bank(),
+            cpu_data: self.ram[pc as usize],
         });
+    }
+
+    /// The light pen input is the fire button line of joystick port 1.
+    fn update_light_pen(&mut self) {
+        let level = self.port_lines().1 & 0x10 != 0;
+        self.vic.set_light_pen(level);
+    }
+
+    /// Levels on CIA 1's ports, with the keyboard and joysticks.
+    fn port_lines(&self) -> (u8, u8) {
+        self.keyboard
+            .lines(self.cia1.output_a(), self.cia1.output_b())
     }
 
     /// The 16 KiB bank the VIC-II sees, from inverted CIA 2 outputs.
@@ -209,25 +224,28 @@ impl Memory {
             0x0..=0x3 => self.vic.read(addr as u8),
             // SID, from phase 5.
             0x4..=0x7 => 0,
-            0x8..=0xB => self.color_ram[(addr & 0x3FF) as usize] | self.data_bus & 0xF0,
+            0x8..=0xB => self.color_ram[(addr & 0x3FF) as usize] | self.vic.phi1_data() & 0xF0,
             0xC => {
-                let outputs = (self.cia1.output_a(), self.cia1.output_b());
-                let (a, b) = self.keyboard.lines(outputs.0, outputs.1);
+                let (a, b) = self.port_lines();
                 self.cia1.read(addr as u8, a, b)
             }
             0xD => {
                 let (a, b) = (self.cia2.output_a(), self.cia2.output_b());
                 self.cia2.read(addr as u8, serial_bus_lines(a), b)
             }
-            _ => self.data_bus,
+            _ => self.vic.phi1_data(),
         }
     }
 
     fn write_io(&mut self, addr: u16, value: u8) {
         match addr >> 8 & 0x0F {
             0x0..=0x3 => self.vic.write(addr as u8, value),
+            0x7 if addr == 0xD7FF => self.debug_register = Some(value),
             0x8..=0xB => self.color_ram[(addr & 0x3FF) as usize] = value & 0x0F,
-            0xC => self.cia1.write(addr as u8, value),
+            0xC => {
+                self.cia1.write(addr as u8, value);
+                self.update_light_pen();
+            }
             0xD => self.cia2.write(addr as u8, value),
             _ => {}
         }
@@ -243,7 +261,7 @@ fn serial_bus_lines(outputs: u8) -> u8 {
 impl Bus for Memory {
     fn read(&mut self, addr: u16) -> u8 {
         let offset = (addr & 0x1FFF) as usize;
-        let value = match self.area(addr) {
+        match self.area(addr) {
             Area::Ram => match addr {
                 0 => self.port.ddr,
                 1 => self.port.read_data(self.cycle),
@@ -256,19 +274,16 @@ impl Bus for Memory {
             Area::RomL => self
                 .cartridge
                 .as_ref()
-                .map_or(self.data_bus, |c| c.roml[offset]),
+                .map_or(self.vic.phi1_data(), |c| c.roml[offset]),
             Area::RomH => self
                 .cartridge
                 .as_ref()
-                .map_or(self.data_bus, |c| c.romh[offset]),
-            Area::Open => self.data_bus,
-        };
-        self.data_bus = value;
-        value
+                .map_or(self.vic.phi1_data(), |c| c.romh[offset]),
+            Area::Open => self.vic.phi1_data(),
+        }
     }
 
     fn write(&mut self, addr: u16, value: u8) {
-        self.data_bus = value;
         let ultimax = self.cartridge.as_ref().is_some_and(|c| c.exrom && !c.game);
         match self.area(addr) {
             Area::Io => self.write_io(addr, value),

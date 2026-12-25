@@ -2,9 +2,8 @@
 
 A Commodore 64 emulator in Rust, stepped one clock cycle at a time. It models a PAL machine.
 
-**Status:** early development. It boots to BASIC in a window, and you can type and run programs.
-There are no sprites, graphics modes, sound or program loading yet, so it can't run games. See
-the [plan](docs/PLAN.md) for the phases, their status and the known gaps.
+**Status:** in development. It boots to BASIC, loads `.prg` files, and runs games with a joystick
+on the keyboard. There is no sound, disk drive or tape yet. See the [plan](docs/PLAN.md) for the phases, their status and the known gaps.
 
 ## Layout
 
@@ -28,6 +27,14 @@ powershell -ExecutionPolicy Bypass -File scripts/fetch-open-roms.ps1
 cargo run --release -p c64-app
 ```
 
+To load and start a program, add its name:
+
+```
+cargo run --release -p c64-app -- game.prg
+```
+
+Games that load more files while running need the disk drive, so they don't work yet.
+
 The keyboard is mapped by position, so SHIFT+2 types a quote, as on the C64. Special keys:
 
 | PC | C64 |
@@ -40,6 +47,14 @@ The keyboard is mapped by position, so SHIFT+2 types a quote, as on the C64. Spe
 | Delete | Up arrow |
 | Insert | Pound |
 | F12 | Reset the machine |
+
+The numeric keypad is a joystick, with 0, 5 or right Ctrl as the fire button. The window title
+shows its settings:
+
+| PC | Effect |
+|---|---|
+| F9 | Use the arrow keys as joystick too, or stop doing so |
+| F10 | Move the joystick to the other port; it starts in port 2 |
 
 ## ROMs
 
@@ -61,8 +76,8 @@ cargo test --workspace
 ```
 
 The scripts are only needed once, and the test suites take about 1.2 GB unpacked. Tests fail
-without those files, except the few that need the original ROMs, which are skipped. A full run
-takes about two minutes.
+without those files, except the ones that need the original ROMs, which are skipped. Those include
+all the VIC-II programs. A full run takes five to ten minutes.
 
 The tests use:
 
@@ -71,6 +86,8 @@ The tests use:
 - [Klaus Dormann's 6502 functional test](https://github.com/Klaus2m5/6502_65C02_functional_tests)
 - Wolfgang Lorenz's C64 Emulator Test Suite, from the
   [VICE](https://vice-emu.sourceforge.io) project
+- 168 VIC-II programs from VICE's test bench, compared with its reference pictures. The ones that
+  don't pass yet are listed in `crates/c64-core/tests/vice-vicii-failing.txt`.
 
 ## Headless runner
 
@@ -78,6 +95,12 @@ Boot, type a command, and save the picture (the calculation needs the original R
 
 ```
 cargo run -p c64-headless -- c64 --frames 200 --type 'print 6*7\n' --frames 20 --text --screenshot screen.png
+```
+
+Start a program and press the fire button:
+
+```
+cargo run -p c64-headless -- c64 --load game.prg --frames 300 --joystick F --frames 10 --joystick - --frames 100 --screenshot game.png
 ```
 
 Run a program on a bare CPU with 64 KiB of RAM:

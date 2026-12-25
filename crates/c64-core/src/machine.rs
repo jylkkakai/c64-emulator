@@ -13,6 +13,9 @@ pub const LINES: u16 = 312;
 /// Clock cycles per 50 Hz mains cycle, which drives the CIAs' time-of-day clocks.
 pub(crate) const TOD_PERIOD: u32 = CLOCK_HZ / 50;
 
+/// Where BASIC programs are loaded.
+const BASIC_START: u16 = 0x0801;
+
 pub struct C64 {
     pub cpu: Cpu,
     pub memory: Memory,
@@ -41,7 +44,7 @@ impl C64 {
     /// Runs one clock cycle.
     pub fn tick(&mut self) {
         let memory = &mut self.memory;
-        memory.tick_chips();
+        memory.tick_chips(self.cpu.registers().pc);
         let pins = Pins {
             irq: memory.cia1.irq() || memory.vic.irq(),
             nmi: memory.cia2.irq() || memory.restore_key,
@@ -86,6 +89,43 @@ impl C64 {
             text.push('\n');
         }
         text
+    }
+
+    /// Puts a .prg file (load address, then data) in memory, like LOAD "...",8,1. Returns what
+    /// to type to start it. BASIC must be ready for input.
+    pub fn load_prg(&mut self, prg: &[u8]) -> Result<String, String> {
+        let [low, high, data @ ..] = prg else {
+            return Err("too short for a .prg file".into());
+        };
+        let start = u16::from_le_bytes([*low, *high]);
+        let end = start as usize + data.len();
+        if end > 0x10000 {
+            return Err(format!("{} bytes don't fit at {start:04X}", data.len()));
+        }
+        self.memory.ram[start as usize..end].copy_from_slice(data);
+        let [low, high] = (end as u16).to_le_bytes();
+        // End of the loaded file, as the KERNAL leaves it.
+        self.memory.ram[0xAE..0xB0].copy_from_slice(&[low, high]);
+        if start != BASIC_START {
+            return Ok(format!("sys{start}\n"));
+        }
+        // BASIC's variables, arrays and free memory start after the program.
+        self.memory.ram[0x2D..0x33].copy_from_slice(&[low, high, low, high, low, high]);
+        Ok("run\n".into())
+    }
+
+    /// Waits for BASIC to start if it hasn't yet, then loads a .prg file and starts it.
+    pub fn start_prg(&mut self, prg: &[u8]) -> Result<(), String> {
+        // Starting up takes about 2.5 seconds, or 125 frames.
+        for _ in 0..500 {
+            if self.screen_text().contains("READY.") {
+                let command = self.load_prg(prg)?;
+                self.type_text(&command);
+                return Ok(());
+            }
+            self.run_frame();
+        }
+        Err("BASIC didn't start".into())
     }
 
     /// Types text by pressing keys, two frames down and two frames up each. Characters the

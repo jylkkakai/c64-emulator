@@ -21,7 +21,7 @@ Each phase ends with a check that must pass before the next one starts.
 | 1 | Cycle-stepped 6510 core, including illegal opcodes | Dormann's functional test and the SingleStepTests per-cycle bus checks pass | done |
 | 2 | 6510 I/O port, memory banking, CIA timers and interrupts, keyboard matrix | Unit tests cover all banking modes; the CPU and basic CIA parts of the Lorenz suite pass | done |
 | 3 | VIC-II text mode, raster interrupts, badlines, window | Boots to `READY.`; a typed BASIC program gives the right output | done |
-| 4 | Sprites, scrolling, bitmap modes, collisions, joystick, `.prg` loading | Selected VICE test programs match their reference images; a few simple games are playable | |
+| 4 | Sprites, scrolling, bitmap modes, collisions, joystick, `.prg` loading | Selected VICE test programs match their reference images; a few simple games are playable | done |
 | 5 | SID voices, envelopes, approximate filter, audio output | Register-level tests pass; pitch is measured from rendered audio; a listening check | |
 | 6 | `.d64` images and cycle-level 1541 emulation | Standard loading works, then a selection of fast loaders | |
 | 7 | Accuracy: VIC-II and CIA edge cases, SID filter | The VICE test pass rate rises without regressions | |
@@ -55,10 +55,16 @@ The phase 1 suites can't check these, so they need C64-specific tests:
 
 ## Known VIC-II gaps
 
-- Only standard text mode is drawn. The other modes, sprites and the light pen are phase 4.
-- Line timing and badlines follow Christian Bauer's VIC-II article, and are checked only by
-  our own unit tests until the VICE test programs run in phase 4.
-- Colour changes in the middle of a line may be a few pixels off.
+152 of the 168 VICE programs in `crates/c64-core/tests/vice-vicii.txt` pass. The other 16 are in
+`vice-vicii-failing.txt`; the test reports when one of them starts to pass:
+
+- `colorfetchbug` (5): a forced badline starts two cycles later than in the reference pictures.
+  The cause isn't known.
+- `videomode`, `vicii_timing` and `modesplit` (9): a few pixels where the graphics mode changes in
+  the middle of a line.
+- `sbsprf24-164` and `test-136-2a` (2): data of sprites shown in the side border.
+
+Only the PAL 6569 is modelled. The later 8565 differs in some of these details.
 
 ## Known CIA and memory gaps
 

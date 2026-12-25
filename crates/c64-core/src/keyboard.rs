@@ -1,4 +1,4 @@
-//! The 8x8 keyboard matrix. CIA 1 port A connects to the columns and port B to the rows.
+//! The 8x8 keyboard matrix and the joysticks, which share its lines. CIA 1 port A connects to the columns and port B to the rows.
 
 /// The C64's keys. The value is the matrix position: column times 8, plus row.
 #[rustfmt::skip]
@@ -56,6 +56,16 @@ impl Key {
 pub struct Keyboard {
     /// One bit per row for each column, set while the key is held.
     pressed: [u8; 8],
+    joysticks: [u8; 2],
+}
+
+/// Joystick switches, to be combined with `|`.
+pub mod joystick {
+    pub const UP: u8 = 0x01;
+    pub const DOWN: u8 = 0x02;
+    pub const LEFT: u8 = 0x04;
+    pub const RIGHT: u8 = 0x08;
+    pub const FIRE: u8 = 0x10;
 }
 
 impl Keyboard {
@@ -68,6 +78,11 @@ impl Keyboard {
         }
     }
 
+    /// Sets the closed switches of the joystick in port 1 or 2.
+    pub fn set_joystick(&mut self, port: usize, switches: u8) {
+        self.joysticks[port - 1] = switches & 0x1F;
+    }
+
     pub fn release_all(&mut self) {
         self.pressed = [0; 8];
     }
@@ -76,6 +91,12 @@ impl Keyboard {
     /// its two lines, and a low level wins. Three held keys can therefore pull down a fourth
     /// position, as on the real keyboard.
     pub fn lines(&self, mut a: u8, mut b: u8) -> (u8, u8) {
+        // Joystick 1 is wired to the rows and joystick 2 to the columns.
+        b &= !self.joysticks[0];
+        a &= !self.joysticks[1];
+        if self.pressed == [0; 8] {
+            return (a, b);
+        }
         loop {
             let before = (a, b);
             for (column, &rows) in self.pressed.iter().enumerate() {
@@ -107,6 +128,16 @@ mod tests {
         assert_eq!(keys.lines(0xFF, 0xFB), (0xFD, 0xFB));
         keys.set_key(Key::A, false);
         assert_eq!(keys.lines(0x00, 0xFF), (0x00, 0xFF));
+    }
+
+    #[test]
+    fn joysticks_pull_down_their_port() {
+        let mut keys = Keyboard::default();
+        keys.set_joystick(1, joystick::UP | joystick::FIRE);
+        assert_eq!(keys.lines(0xFF, 0xFF), (0xFF, 0xEE));
+        keys.set_joystick(1, 0);
+        keys.set_joystick(2, joystick::DOWN | joystick::RIGHT);
+        assert_eq!(keys.lines(0xFF, 0xFF), (0xF5, 0xFF));
     }
 
     #[test]

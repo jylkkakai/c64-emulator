@@ -1,6 +1,7 @@
 //! Boots the whole machine and uses BASIC through the keyboard.
 
 use c64_core::cia::CiaModel;
+use c64_core::keyboard::joystick;
 use c64_core::machine::C64;
 use std::path::Path;
 
@@ -48,6 +49,39 @@ fn open_roms_run_a_typed_program() {
         "10 print \"hello from basic\"\n20 print \"second line\"\n",
     );
     assert_eq!(output, ["HELLO FROM BASIC", "SECOND LINE", "READY."]);
+}
+
+/// A machine code program, started with SYS, that copies joystick 2 to the border colour.
+#[test]
+fn prg_file_reads_the_joystick() {
+    let mut c64 = boot("roms/open");
+    // C000: SEI; LDA $DC00; AND #$0F; STA $D020; JMP $C001
+    let prg = [
+        0x00, 0xC0, 0x78, 0xAD, 0x00, 0xDC, 0x29, 0x0F, 0x8D, 0x20, 0xD0, 0x4C, 0x01, 0xC0,
+    ];
+    c64.start_prg(&prg).unwrap();
+    for (switches, color) in [(0, 15), (joystick::UP, 14), (joystick::LEFT, 11)] {
+        c64.memory.keyboard.set_joystick(2, switches);
+        for _ in 0..10 {
+            c64.run_frame();
+        }
+        assert_eq!(c64.frame()[0], color);
+    }
+}
+
+#[test]
+fn prg_file_with_a_basic_program_runs() {
+    let mut c64 = boot("roms/open");
+    // 10 PRINT "HI"
+    let prg = [
+        0x01, 0x08, 0x0B, 0x08, 0x0A, 0x00, 0x99, 0x22, 0x48, 0x49, 0x22, 0x00, 0x00, 0x00,
+    ];
+    c64.start_prg(&prg).unwrap();
+    for _ in 0..50 {
+        c64.run_frame();
+    }
+    let text = c64.screen_text();
+    assert!(text.lines().any(|line| line == "HI"), "{text}");
 }
 
 /// Compares the boot picture with one that was checked by eye. To approve a new picture, set

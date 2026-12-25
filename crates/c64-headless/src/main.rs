@@ -4,6 +4,7 @@
 use c64_core::bus::{Bus, FlatRam};
 use c64_core::cia::CiaModel;
 use c64_core::cpu::{Cpu, FLAG_I, Pins, Registers};
+use c64_core::keyboard::joystick;
 use c64_core::machine::C64;
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
@@ -24,8 +25,11 @@ Options:
 C64 options, carried out in the order given:
   --roms FOLDER      ROM images (default roms, or roms/open if that has none)
   --frames N         run N frames; 50 are about a second
+  --load FILE        wait for BASIC, load a .prg file and start it
+  --joystick SWITCHES  hold joystick 2 from now on: any of UDLRF, or - to let go
   --type TEXT        type on the keyboard; \\n is RETURN
   --text             print the text screen
+  --dump FROM-TO     print RAM, hex and inclusive
   --screenshot FILE  save the picture as a PNG";
 
 struct Options {
@@ -153,9 +157,8 @@ fn run_c64(args: Vec<String>, out: &mut impl Write) -> Result<(), String> {
     while let Some(arg) = args.next() {
         let value = match arg.as_str() {
             "--text" => String::new(),
-            "--roms" | "--frames" | "--type" | "--screenshot" => {
-                args.next().ok_or(format!("{arg} needs a value"))?
-            }
+            "--roms" | "--dump" | "--joystick" | "--load" | "--frames" | "--type"
+            | "--screenshot" => args.next().ok_or(format!("{arg} needs a value"))?,
             _ => return Err(format!("unknown option '{arg}'\n{USAGE}")),
         };
         if arg == "--roms" {
@@ -173,7 +176,38 @@ fn run_c64(args: Vec<String>, out: &mut impl Write) -> Result<(), String> {
                     .map_err(|_| format!("bad frame count '{value}'"))?;
                 (0..frames).for_each(|_| c64.run_frame());
             }
+            "--load" => {
+                let prg = std::fs::read(&value).map_err(|e| format!("{value}: {e}"))?;
+                c64.start_prg(&prg).map_err(|e| format!("{value}: {e}"))?;
+            }
+            "--joystick" => {
+                let switches = value.chars().try_fold(0, |sum, c| {
+                    Ok(sum
+                        | match c {
+                            'U' => joystick::UP,
+                            'D' => joystick::DOWN,
+                            'L' => joystick::LEFT,
+                            'R' => joystick::RIGHT,
+                            'F' => joystick::FIRE,
+                            '-' => 0,
+                            _ => return Err(format!("'{c}' is not one of UDLRF-")),
+                        })
+                })?;
+                c64.memory.keyboard.set_joystick(2, switches);
+            }
             "--type" => c64.type_text(&value.replace("\\n", "\n")),
+            "--dump" => {
+                let (from, to) = value.split_once('-').ok_or("--dump needs FROM-TO")?;
+                let addrs: Vec<u16> = (hex(from)?..=hex(to)?).collect();
+                for row in addrs.chunks(16) {
+                    let bytes: Vec<String> = row
+                        .iter()
+                        .map(|&a| format!("{:02X}", c64.memory.ram[a as usize]))
+                        .collect();
+                    writeln!(out, "{:04X}: {}", row[0], bytes.join(" "))
+                        .map_err(|e| e.to_string())?;
+                }
+            }
             "--text" => write!(out, "{}", c64.screen_text()).map_err(|e| e.to_string())?,
             _ => c64_files::save_png(&PathBuf::from(value), c64.frame())?,
         }

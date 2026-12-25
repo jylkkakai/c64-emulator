@@ -1,5 +1,6 @@
 //! Maps the PC keyboard to the C64's by position, so SHIFT+2 is a quote as on the C64.
 
+use crate::joystick::ARROWS;
 use c64_core::keyboard::Key as C64Key;
 use c64_core::memory::Memory;
 use minifb::{Key, Window};
@@ -44,15 +45,19 @@ const SHIFTED: &[(Key, C64Key)] = &[
     (Key::F8, C64Key::F7),
 ];
 
-pub fn update(window: &Window, memory: &mut Memory) {
+/// Passes on the keys that are down. The arrow keys can be left out, for use as a joystick.
+pub fn update(window: &Window, memory: &mut Memory, skip_arrows: bool) {
+    let is_down = |key| {
+        window.is_key_down(key) && !(skip_arrows && ARROWS.iter().any(|&(arrow, _)| arrow == key))
+    };
     memory.keyboard.release_all();
     for &(key, c64_key) in KEYS {
-        if window.is_key_down(key) {
+        if is_down(key) {
             memory.keyboard.set_key(c64_key, true);
         }
     }
     for &(key, c64_key) in SHIFTED {
-        if window.is_key_down(key) {
+        if is_down(key) {
             memory.keyboard.set_key(c64_key, true);
             memory.keyboard.set_key(C64Key::RightShift, true);
         }
