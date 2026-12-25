@@ -20,7 +20,7 @@ Each phase ends with a check that must pass before the next one starts.
 | 0 | Rust setup, project skeleton, headless runner | `cargo test` runs | done |
 | 1 | Cycle-stepped 6510 core, including illegal opcodes | Dormann's functional test and the SingleStepTests per-cycle bus checks pass | done |
 | 2 | 6510 I/O port, memory banking, CIA timers and interrupts, keyboard matrix | Unit tests cover all banking modes; the CPU and basic CIA parts of the Lorenz suite pass | done |
-| 3 | VIC-II text mode, raster interrupts, badlines, window | Boots to `READY.`; a typed BASIC program gives the right output | |
+| 3 | VIC-II text mode, raster interrupts, badlines, window | Boots to `READY.`; a typed BASIC program gives the right output | done |
 | 4 | Sprites, scrolling, bitmap modes, collisions, joystick, `.prg` loading | Selected VICE test programs match their reference images; a few simple games are playable | |
 | 5 | SID voices, envelopes, approximate filter, audio output | Register-level tests pass; pitch is measured from rendered audio; a listening check | |
 | 6 | `.d64` images and cycle-level 1541 emulation | Standard loading works, then a selection of fast loaders | |
@@ -38,8 +38,7 @@ Phases 0-5 give the basic version. Phases 6-7 are open-ended.
 
 ## Needed from outside the repository
 
-- **ROMs:** BASIC, KERNAL and character ROMs from phase 3 (one Lorenz
-  test, `mmufetch`, also needs them), plus a 1541 ROM for phase 6. They go in `roms/`, which Git ignores.
+- **ROMs:** see the README. Phase 6 also needs a 1541 ROM.
 - **VICE:** optional, useful as a reference from phase 3.
 - **Test suites:** `scripts/fetch-test-data.ps1` downloads them to `test-data/`, which
   Git ignores.
@@ -54,20 +53,18 @@ The phase 1 suites can't check these, so they need C64-specific tests:
 - Interrupts arriving while RDY holds the CPU are sampled on every held cycle. That is
   untested against real C64 behaviour.
 
+## Known VIC-II gaps
+
+- Only standard text mode is drawn. The other modes, sprites and the light pen are phase 4.
+- Line timing and badlines follow Christian Bauer's VIC-II article, and are checked only by
+  our own unit tests until the VICE test programs run in phase 4.
+- Colour changes in the middle of a line may be a few pixels off.
+
 ## Known CIA and memory gaps
 
-- The VIC-II is a placeholder with registers and a raster counter, until phase 3.
 - The old CIA loses a timer B interrupt if its interrupt register is read at just the wrong
   moment. This isn't modelled.
 - The serial register only produces its completion interrupt; the CNT and SP pins aren't
   modelled.
 - The time-of-day clock has only our own unit tests behind it.
 - Cartridges work without bank switching only.
-
-## Commands
-
-```
-powershell -ExecutionPolicy Bypass -File scripts/fetch-test-data.ps1   # once, about 1.2 GB
-cargo test
-cargo run -p c64-headless -- --load FILE@ADDR --pc ADDR --until-trap --trace
-```

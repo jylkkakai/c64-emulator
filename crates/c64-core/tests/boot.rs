@@ -1,0 +1,103 @@
+//! Boots the whole machine and uses BASIC through the keyboard.
+
+use c64_core::cia::CiaModel;
+use c64_core::machine::C64;
+use std::path::Path;
+
+fn boot(folder: &str) -> C64 {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(folder);
+    let roms = c64_files::load_roms(&folder)
+        .unwrap_or_else(|e| panic!("{e}\nRun scripts/fetch-open-roms.ps1 first."));
+    let mut c64 = C64::new(roms, None, CiaModel::Mos6526);
+    for _ in 0..500 {
+        c64.run_frame();
+        if c64.screen_text().contains("READY.") {
+            // Let the prompt settle and the current picture finish.
+            c64.run_frame();
+            c64.run_frame();
+            return c64;
+        }
+    }
+    panic!("no READY. after 10 seconds:\n{}", c64.screen_text());
+}
+
+/// Types a program and RUN, and returns the lines printed after that.
+fn output_of(c64: &mut C64, program: &str) -> Vec<String> {
+    c64.type_text(program);
+    c64.type_text("run\n");
+    for _ in 0..50 {
+        c64.run_frame();
+    }
+    let screen = c64.screen_text();
+    let mut lines = screen.lines();
+    assert!(lines.any(|line| line == "RUN"), "{screen}");
+    lines
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// The Open ROMs' BASIC has no numeric expressions, so this only prints strings.
+#[test]
+fn open_roms_run_a_typed_program() {
+    let mut c64 = boot("roms/open");
+    let output = output_of(
+        &mut c64,
+        "10 print \"hello from basic\"\n20 print \"second line\"\n",
+    );
+    assert_eq!(output, ["HELLO FROM BASIC", "SECOND LINE", "READY."]);
+}
+
+/// Compares the boot picture with one that was checked by eye. To approve a new picture, set
+/// the environment variable APPROVE=1.
+#[test]
+fn open_roms_boot_picture() {
+    let c64 = boot("roms/open");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/open-roms-boot.png");
+    if std::env::var_os("APPROVE").is_some() {
+        c64_files::save_png(&path, c64.frame()).unwrap();
+    }
+    let file = std::io::BufReader::new(std::fs::File::open(&path).unwrap());
+    let mut reader = png::Decoder::new(file).read_info().unwrap();
+    let mut expected = vec![0; reader.output_buffer_size().unwrap()];
+    reader.next_frame(&mut expected).unwrap();
+    let different = c64
+        .frame()
+        .iter()
+        .zip(&expected)
+        .filter(|(a, b)| a != b)
+        .count();
+    assert_eq!(
+        (c64.frame().len(), different),
+        (expected.len(), 0),
+        "pixels differ"
+    );
+}
+
+/// Needs the original ROMs in `roms/`. Without them it only prints a note.
+#[test]
+fn original_roms_calculate() {
+    if !Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../roms/kernal.bin")
+        .exists()
+    {
+        println!("skipped: no original ROMs");
+        return;
+    }
+    let mut c64 = boot("roms");
+    assert!(c64.screen_text().contains("38911 BASIC BYTES FREE"));
+    // Every pixel around the display belongs to the border.
+    for (i, &color) in c64.frame().iter().enumerate() {
+        let (x, y) = (i % 384, i / 384);
+        if !(32..352).contains(&x) || !(35..235).contains(&y) {
+            assert_eq!(color, 14, "border at {x},{y}");
+        }
+    }
+    let output = output_of(&mut c64, "10 for i=1 to 3\n20 print i*i;sqr(i)\n30 next\n");
+    assert_eq!(
+        output,
+        [" 1  1", " 4  1.41421356", " 9  1.73205081", "READY."]
+    );
+}

@@ -4,7 +4,7 @@ use crate::bus::Bus;
 use crate::cia::{Cia, CiaModel};
 use crate::keyboard::Keyboard;
 use crate::machine::TOD_PERIOD;
-use crate::vic::Vic;
+use crate::vic::{Vic, VicBus};
 
 pub const LORAM: u8 = 0x01;
 pub const HIRAM: u8 = 0x02;
@@ -133,6 +133,8 @@ impl CpuPort {
 pub struct Memory {
     pub ram: Box<[u8; 0x10000]>,
     pub keyboard: Keyboard,
+    /// The RESTORE key, which is wired to the NMI line instead of the matrix.
+    pub restore_key: bool,
     pub cia1: Cia,
     pub cia2: Cia,
     pub(crate) vic: Vic,
@@ -150,6 +152,7 @@ impl Memory {
         Memory {
             ram: Box::new([0; 0x10000]),
             keyboard: Keyboard::default(),
+            restore_key: false,
             cia1: Cia::new(model, TOD_PERIOD),
             cia2: Cia::new(model, TOD_PERIOD),
             vic: Vic::new(),
@@ -168,6 +171,28 @@ impl Memory {
         self.cia2 = Cia::new(model, TOD_PERIOD);
         self.vic = Vic::new();
         self.port = CpuPort::new();
+    }
+
+    /// Runs the chips, but not the CPU, for one cycle.
+    pub(crate) fn tick_chips(&mut self) {
+        self.cia1.tick();
+        self.cia2.tick();
+        self.vic.tick(&VicBus {
+            ram: &self.ram,
+            character: &self.roms.character,
+            color_ram: &self.color_ram,
+            bank: self.vic_bank(),
+        });
+    }
+
+    /// The 16 KiB bank the VIC-II sees, from inverted CIA 2 outputs.
+    fn vic_bank(&self) -> u8 {
+        !self.cia2.output_a() & 0x03
+    }
+
+    /// Address of the text screen.
+    pub(crate) fn screen_address(&self) -> u16 {
+        (self.vic_bank() as u16) << 14 | self.vic.screen_base()
     }
 
     /// What the CPU currently sees at an address.
@@ -264,6 +289,7 @@ impl Bus for Memory {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keyboard::Key;
 
     const REGIONS: [u16; 6] = [0x0000, 0x1000, 0x8000, 0xA000, 0xD000, 0xE000];
 
@@ -386,7 +412,7 @@ mod tests {
     #[test]
     fn keyboard_is_read_through_cia1() {
         let mut m = memory(None);
-        m.keyboard.set_key(1, 2, true); // A
+        m.keyboard.set_key(Key::A, true);
         m.write(0xDC02, 0xFF);
         m.write(0xDC00, 0xFD);
         assert_eq!(m.read(0xDC01), 0xFB);

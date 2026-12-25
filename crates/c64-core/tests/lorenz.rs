@@ -18,7 +18,7 @@ const WARM_START: u16 = 0xFE66;
 /// SYS 2062, from the BASIC line in front of every program.
 const ENTRY: u16 = 0x080E;
 
-/// Not tests, or needing something we don't have.
+/// Not tests, or needing the original ROMs.
 const SKIPPED: [(&str, &str); 6] = [
     ("template", "an empty example"),
     ("finish", "only prints a message"),
@@ -118,7 +118,7 @@ fn stand_in_roms() -> Roms {
 }
 
 /// Runs one program and returns what it printed if it failed.
-fn run(name: &str, model: CiaModel) -> Result<(), String> {
+fn run(name: &str, model: CiaModel, roms: Roms) -> Result<(), String> {
     let path = format!(
         "{}/../../test-data/lorenz/{name}.prg",
         env!("CARGO_MANIFEST_DIR")
@@ -126,8 +126,9 @@ fn run(name: &str, model: CiaModel) -> Result<(), String> {
     let prg = std::fs::read(&path)
         .map_err(|e| format!("{path}: {e}\nRun scripts/fetch-test-data.ps1 first."))?;
 
-    let mut c64 = C64::new(stand_in_roms(), None, model);
-    for _ in 0..100_000 {
+    let mut c64 = C64::new(roms, None, model);
+    // The original KERNAL tests all of the memory first, which takes over two seconds.
+    for _ in 0..4_000_000 {
         c64.tick();
     }
     while !c64.cpu.at_instruction_start() {
@@ -221,7 +222,7 @@ fn all_programs() {
                     while let Some((name, model)) =
                         programs.get(next.fetch_add(1, Ordering::Relaxed))
                     {
-                        if let Err(message) = run(name, *model) {
+                        if let Err(message) = run(name, *model, stand_in_roms()) {
                             failures.push(format!("== {name} on {model:?}: {message}"));
                         }
                     }
@@ -246,4 +247,20 @@ fn all_programs() {
 
 fn is_cia_test(name: &str) -> bool {
     ["loadth", "cnto2", "flipos", "oneshot", "cntdef"].contains(&name)
+}
+
+/// Needs the original ROMs in `roms/`. Without them it only prints a note.
+#[test]
+fn programs_that_use_the_original_roms() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../roms");
+    if !folder.join("kernal.bin").exists() {
+        println!("skipped: no original ROMs in {}", folder.display());
+        return;
+    }
+    let roms = c64_files::load_roms(&folder).unwrap();
+    for name in ["mmufetch", "mmu", "irq", "nmi"] {
+        if let Err(message) = run(name, CiaModel::Mos6526, roms.clone()) {
+            panic!("{name}: {message}");
+        }
+    }
 }

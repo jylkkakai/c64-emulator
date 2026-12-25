@@ -3,6 +3,7 @@
 use crate::bus::Bus;
 use crate::cia::CiaModel;
 use crate::cpu::{Cpu, Pins};
+use crate::keyboard::Key;
 use crate::memory::{Cartridge, Memory, Roms};
 
 // PAL timing.
@@ -40,16 +41,66 @@ impl C64 {
     /// Runs one clock cycle.
     pub fn tick(&mut self) {
         let memory = &mut self.memory;
-        memory.cia1.tick();
-        memory.cia2.tick();
-        memory.vic.tick();
+        memory.tick_chips();
         let pins = Pins {
-            irq: memory.cia1.irq(),
-            nmi: memory.cia2.irq(),
-            rdy: true,
+            irq: memory.cia1.irq() || memory.vic.irq(),
+            nmi: memory.cia2.irq() || memory.restore_key,
+            rdy: memory.vic.bus_available(),
         };
         self.cpu.tick(memory, pins);
         memory.cycle += 1;
+    }
+
+    /// Runs until the picture is complete.
+    pub fn run_frame(&mut self) {
+        let current = self.memory.vic.frames();
+        while self.memory.vic.frames() == current {
+            self.tick();
+        }
+    }
+
+    /// The last complete picture: one colour number (0-15) per pixel, in rows of
+    /// [`FRAME_WIDTH`](crate::video::FRAME_WIDTH).
+    pub fn frame(&self) -> &[u8] {
+        self.memory.vic.frame()
+    }
+
+    /// The text screen as 25 lines, assuming the capitals and graphics character set.
+    /// Anything outside ASCII becomes '~'.
+    pub fn screen_text(&self) -> String {
+        let start = self.memory.screen_address() as usize;
+        let mut text = String::new();
+        for row in self.memory.ram[start..start + 1000].chunks(40) {
+            let line: String = row
+                .iter()
+                .map(|code| match code & 0x7F {
+                    0 => '@',
+                    c @ 1..=26 => (c + b'A' - 1) as char,
+                    27 => '[',
+                    29 => ']',
+                    c @ 32..=63 => c as char,
+                    _ => '~',
+                })
+                .collect();
+            text.push_str(line.trim_end());
+            text.push('\n');
+        }
+        text
+    }
+
+    /// Types text by pressing keys, two frames down and two frames up each. Characters the
+    /// keyboard doesn't have are skipped.
+    pub fn type_text(&mut self, text: &str) {
+        for (key, shift) in text.chars().filter_map(Key::for_char) {
+            for pressed in [true, false] {
+                self.memory
+                    .keyboard
+                    .set_key(Key::LeftShift, shift && pressed);
+                self.memory.keyboard.set_key(key, pressed);
+                self.run_frame();
+                self.run_frame();
+            }
+        }
     }
 
     /// Reads as the CPU would, including any side effects.

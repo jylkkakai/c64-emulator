@@ -1,19 +1,32 @@
-//! Runs a program without a window, then prints registers, memory or a trace. For now the
-//! machine is only a CPU with 64 KiB of RAM.
+//! Runs without a window. `c64-headless c64` boots the whole machine; without `c64` it is only a
+//! CPU with 64 KiB of RAM, for low-level tests.
 
 use c64_core::bus::{Bus, FlatRam};
+use c64_core::cia::CiaModel;
 use c64_core::cpu::{Cpu, FLAG_I, Pins, Registers};
+use c64_core::machine::C64;
 use std::io::{BufWriter, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-Usage: c64-headless [options]
+Usage: c64-headless [options]          run a program on a bare CPU
+       c64-headless c64 [c64 options]  run the whole machine
+
+Options:
   --load FILE@ADDR   load a raw binary at a hex address (repeatable)
   --pc ADDR          start at a hex address instead of the reset vector
   --cycles N         stop after N cycles (default 1000000)
   --until-trap       also stop when an instruction jumps to itself
   --trace            print registers before each instruction
-  --dump FROM-TO     print memory afterwards, hex and inclusive (repeatable)";
+  --dump FROM-TO     print memory afterwards, hex and inclusive (repeatable)
+
+C64 options, carried out in the order given:
+  --roms FOLDER      ROM images (default roms, or roms/open if that has none)
+  --frames N         run N frames; 50 are about a second
+  --type TEXT        type on the keyboard; \\n is RETURN
+  --text             print the text screen
+  --screenshot FILE  save the picture as a PNG";
 
 struct Options {
     loads: Vec<(String, u16)>,
@@ -133,11 +146,51 @@ fn run(options: Options, out: &mut impl Write) -> Result<(), String> {
     out.flush().map_err(io)
 }
 
+fn run_c64(args: Vec<String>, out: &mut impl Write) -> Result<(), String> {
+    let mut steps = Vec::new();
+    let mut folder = c64_files::default_rom_folder();
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        let value = match arg.as_str() {
+            "--text" => String::new(),
+            "--roms" | "--frames" | "--type" | "--screenshot" => {
+                args.next().ok_or(format!("{arg} needs a value"))?
+            }
+            _ => return Err(format!("unknown option '{arg}'\n{USAGE}")),
+        };
+        if arg == "--roms" {
+            folder = PathBuf::from(value);
+        } else {
+            steps.push((arg, value));
+        }
+    }
+    let mut c64 = C64::new(c64_files::load_roms(&folder)?, None, CiaModel::Mos6526);
+    for (step, value) in steps {
+        match step.as_str() {
+            "--frames" => {
+                let frames: u32 = value
+                    .parse()
+                    .map_err(|_| format!("bad frame count '{value}'"))?;
+                (0..frames).for_each(|_| c64.run_frame());
+            }
+            "--type" => c64.type_text(&value.replace("\\n", "\n")),
+            "--text" => write!(out, "{}", c64.screen_text()).map_err(|e| e.to_string())?,
+            _ => c64_files::save_png(&PathBuf::from(value), c64.frame())?,
+        }
+    }
+    out.flush().map_err(|e| e.to_string())
+}
+
 fn main() -> ExitCode {
     let mut out = BufWriter::new(std::io::stdout().lock());
-    let result = parse(std::env::args().skip(1))
-        .map_err(|e| format!("{e}\n{USAGE}"))
-        .and_then(|options| run(options, &mut out));
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let result = if args.first().is_some_and(|a| a == "c64") {
+        run_c64(args.split_off(1), &mut out)
+    } else {
+        parse(args.into_iter())
+            .map_err(|e| format!("{e}\n{USAGE}"))
+            .and_then(|options| run(options, &mut out))
+    };
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {

@@ -8,3 +8,4 @@ pub mod keyboard;
 pub mod machine;
 pub mod memory;
 mod vic;
+pub mod video;
