@@ -93,7 +93,7 @@ cargo test --workspace
 
 The scripts are only needed once, and the test suites take about 1.2 GB unpacked. Tests fail
 without those files, except the ones that need the original ROMs, which are skipped. Those include
-all the VICE programs. A full run takes five to ten minutes.
+all the VICE programs. A full run takes 15 to 25 minutes.
 
 The tests use:
 
@@ -102,8 +102,9 @@ The tests use:
 - [Klaus Dormann's 6502 functional test](https://github.com/Klaus2m5/6502_65C02_functional_tests)
 - Wolfgang Lorenz's C64 Emulator Test Suite, from the
   [VICE](https://vice-emu.sourceforge.io) project
-- 168 VIC-II, 100 SID and 46 disk drive programs from VICE's test bench. The ones that don't pass
-  yet are listed in the `-failing.txt` files in `crates/c64-core/tests`.
+- 581 programs from VICE's test bench: 168 for the VIC-II, 156 for the CIA, 100 for the SID, 72
+  for the CPU, 46 for the disk drive and 39 for interrupts. The ones that don't pass yet are
+  listed in the `-failing.txt` files in `crates/c64-core/tests`.
 
 ## Headless runner
 

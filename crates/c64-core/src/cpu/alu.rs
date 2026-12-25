@@ -4,8 +4,10 @@ use super::decode::Op;
 use super::{Cpu, FLAG_B, FLAG_C, FLAG_D, FLAG_I, FLAG_N, FLAG_U, FLAG_V, FLAG_Z};
 
 /// ANE and LXA mix in a value that varies between chips and with temperature. 0xEE is the
-/// one the SingleStepTests data uses.
+/// one the SingleStepTests data uses, but some tape loaders need bit 0 in ANE, which drops out
+/// when RDY held the CPU.
 const UNSTABLE_MAGIC: u8 = 0xEE;
+const ANE_MAGIC: u8 = 0xEF;
 
 impl Cpu {
     pub(super) fn flag(&self, flag: u8) -> bool {
@@ -103,7 +105,10 @@ impl Cpu {
                 self.regs.a = self.shift_right(masked, false);
             }
             Op::Arr => self.arr(value),
-            Op::Ane => self.load_a((self.regs.a | UNSTABLE_MAGIC) & self.regs.x & value),
+            Op::Ane => {
+                let magic = if self.held { UNSTABLE_MAGIC } else { ANE_MAGIC };
+                self.load_a((self.regs.a | magic) & self.regs.x & value);
+            }
             Op::Lxa => {
                 self.load_a((self.regs.a | UNSTABLE_MAGIC) & value);
                 self.regs.x = self.regs.a;
@@ -143,7 +148,12 @@ impl Cpu {
         if (self.addr >> 8) as u8 != base_high {
             self.addr = (value as u16) << 8 | (self.addr & 0x00FF);
         }
-        value
+        // The stored value loses this effect if RDY held the CPU just before the write.
+        if self.held_while_indexing {
+            source
+        } else {
+            value
+        }
     }
 
     /// Result of a read-modify-write instruction.

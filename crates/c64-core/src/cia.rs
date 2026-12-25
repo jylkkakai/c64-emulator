@@ -11,13 +11,15 @@ const LOAD_B: [u32; 3] = [1 << 10, 1 << 11, 1 << 21];
 const PULSE_A: [u32; 2] = [1 << 12, 1 << 13];
 const PULSE_B: [u32; 2] = [1 << 14, 1 << 15];
 const INTERRUPT: [u32; 2] = [1 << 16, 1 << 17];
+/// The serial register reports that it is empty some cycles after the timer's underflow.
+const SERIAL: [u32; 6] = [1 << 22, 1 << 23, 1 << 24, 1 << 25, 1 << 26, 1 << 27];
 const ONE_SHOT_A: u32 = 1 << 18;
 const ONE_SHOT_B: u32 = 1 << 19;
 
 /// First stages, which nothing shifts into.
 const FIRST_STAGES: u32 =
     COUNT_A[0] | COUNT_B[0] | LOAD_A[0] | LOAD_B[0] | PULSE_A[0] | PULSE_B[0] | INTERRUPT[0];
-const PIPELINE: u32 = (1 << 18) - 1;
+const PIPELINE: u32 = ((1 << 18) - 1) | (0b11111 << 23);
 
 pub const ICR_TIMER_A: u8 = 0x01;
 pub const ICR_TIMER_B: u8 = 0x02;
@@ -80,6 +82,12 @@ pub struct Cia {
     serial_pending: bool,
     /// Timer A underflows left until the current byte is shifted out.
     serial_count: u8,
+    /// Whether CNT was low in recent cycles, the latest in bit 0.
+    serial_clock: u8,
+    /// Output stopped in the middle of a bit.
+    serial_interrupted: bool,
+    /// The interrupt register was read in the last cycle.
+    icr_read: bool,
 }
 
 impl Cia {
@@ -107,6 +115,9 @@ impl Cia {
             serial_data: 0,
             serial_pending: false,
             serial_count: 0,
+            serial_clock: 0,
+            serial_interrupted: false,
+            icr_read: false,
         }
     }
 
@@ -157,6 +168,7 @@ impl Cia {
                 let value = self.icr;
                 self.icr = 0;
                 self.irq = false;
+                self.icr_read = true;
                 self.delay &= !(INTERRUPT[0] | INTERRUPT[1]);
                 value
             }
@@ -204,6 +216,10 @@ impl Cia {
             0xC => {
                 self.serial_data = value;
                 self.serial_pending = true;
+                if self.serial_count == 1 {
+                    // Already reported as empty: start the new byte at once.
+                    self.serial_count = 0;
+                }
             }
             0xD => {
                 if value & 0x80 != 0 {
@@ -221,8 +237,19 @@ impl Cia {
                     self.timer_a.toggle = true;
                 }
                 if (self.timer_a.control ^ value) & 0x40 != 0 {
+                    if value & 0x40 != 0 {
+                        if self.serial_interrupted {
+                            self.delay |= SERIAL[0];
+                        }
+                    } else {
+                        // CNT takes a few cycles to change, and glitches on its way down.
+                        let clock = self.serial_clock;
+                        self.serial_interrupted = clock & 0b1_1000 != 0
+                            || clock & 0b110 == 0b010 && self.serial_count != 1;
+                    }
                     self.serial_pending = false;
                     self.serial_count = 0;
+                    self.serial_clock = 0;
                 }
                 self.timer_a.control = value & !Timer::LOAD;
                 // Bit 5 counts edges on the CNT pin, which nothing in a bare C64 drives.
@@ -273,10 +300,12 @@ impl Cia {
         }
     }
 
-    /// Where an interrupt enters the pipeline: the older chip needs one cycle more.
+    /// Where an interrupt enters the pipeline: the older chip needs one cycle more, and so does
+    /// the newer one just after its interrupt register was read.
     fn interrupt_stage(&self) -> u32 {
         match self.model {
             CiaModel::Mos6526 => INTERRUPT[0],
+            CiaModel::Mos6526A if self.icr_read => INTERRUPT[0],
             CiaModel::Mos6526A => INTERRUPT[1],
         }
     }
@@ -294,7 +323,13 @@ impl Cia {
         if self.delay | self.feed != 0 {
             self.tick_timers();
         }
-        if self.tod.tick() {
+        if self.timer_a.control & 0x40 != 0 {
+            self.serial_clock = self.serial_clock << 1 | self.serial_count & 1;
+        }
+        if self.delay & SERIAL[4] != 0 {
+            self.raise(ICR_SERIAL);
+        }
+        if self.tod.tick(self.timer_a.control & 0x80 != 0) {
             self.raise(ICR_ALARM);
         }
         if self.delay & INTERRUPT[1] != 0 {
@@ -303,6 +338,7 @@ impl Cia {
         }
         let loaded_a = self.delay & LOAD_A[1] != 0;
         let loaded_b = self.delay & LOAD_B[1] != 0;
+        self.icr_read = false;
         self.delay = (self.delay << 1) & PIPELINE & !FIRST_STAGES | self.feed;
         if loaded_a {
             self.delay |= LOAD_A[2];
@@ -359,6 +395,11 @@ impl Cia {
             }
             self.delay |= LOAD_B[1];
             self.raise(ICR_TIMER_B);
+            // Reading the register at the wrong moment loses the old chip's flag, but not the
+            // interrupt.
+            if self.model == CiaModel::Mos6526 && self.icr_read {
+                self.icr &= !ICR_TIMER_B;
+            }
         }
         if self.delay & LOAD_B[1] != 0 {
             self.timer_b.counter = self.timer_b.latch;
@@ -376,10 +417,13 @@ impl Cia {
             self.serial_pending = false;
             self.serial_count = 16;
         }
-        if self.serial_count > 0 {
+        // With a latch of zero the timer is too fast, and the clock gets stuck.
+        let stuck = self.serial_count == 15 && self.timer_a.latch == 0;
+        if self.serial_count > 0 && !stuck {
             self.serial_count -= 1;
-            if self.serial_count == 0 {
-                self.raise(ICR_SERIAL);
+            // The register is empty when the last bit goes out, half a bit before it ends.
+            if self.serial_count == 1 {
+                self.delay |= SERIAL[0];
             }
         }
     }
@@ -443,7 +487,6 @@ impl Tod {
                 }
                 0 if self.stopped => {
                     self.stopped = false;
-                    self.cycles = 0;
                     self.pulses = 0;
                 }
                 _ => {}
@@ -453,19 +496,21 @@ impl Tod {
         !matched && self.time == self.alarm
     }
 
-    /// Returns true when the alarm goes off. `period` cycles make one mains pulse, and
-    /// five pulses (50 Hz) make a tenth of a second.
-    fn tick(&mut self) -> bool {
-        if self.stopped {
-            return false;
-        }
+    /// Returns true when the alarm goes off. `period` cycles make one mains pulse, and five or
+    /// six pulses make a tenth of a second.
+    fn tick(&mut self, mains_50_hz: bool) -> bool {
+        // The mains pulses go on while the clock is stopped.
         self.cycles += 1;
         if self.cycles < self.period {
             return false;
         }
         self.cycles = 0;
-        self.pulses += 1;
-        if self.pulses < 5 {
+        if self.stopped {
+            return false;
+        }
+        // A counter with six states, which also starts over when it reaches the chosen one.
+        if self.pulses != if mains_50_hz { 4 } else { 5 } {
+            self.pulses = (self.pulses + 1) % 6;
             return false;
         }
         self.pulses = 0;
@@ -473,32 +518,34 @@ impl Tod {
         self.time == self.alarm
     }
 
+    /// Every digit is a counter of its own that carries only from its highest valid value, so
+    /// invalid digits count on until they overflow.
     fn advance(&mut self) {
-        fn bcd_increment(value: u8) -> u8 {
-            if value & 0x0F == 9 {
-                (value & 0xF0).wrapping_add(0x10)
-            } else {
-                value + 1
-            }
+        /// Returns true on a carry.
+        fn count(digit: &mut u8, last: u8, mask: u8) -> bool {
+            let carry = *digit == last;
+            *digit = if carry { 0 } else { (*digit + 1) & mask };
+            carry
         }
 
-        self.time[0] = (self.time[0] + 1) & 0x0F;
-        if self.time[0] != 10 {
+        if !count(&mut self.time[0], 9, 0x0F) {
             return;
         }
-        self.time[0] = 0;
         for digits in &mut self.time[1..=2] {
-            *digits = bcd_increment(*digits) & 0x7F;
-            if *digits != 0x60 {
+            let (mut tens, mut ones) = (*digits >> 4, *digits & 0x0F);
+            let carry = count(&mut ones, 9, 0x0F) && count(&mut tens, 5, 0x07);
+            *digits = tens << 4 | ones;
+            if !carry {
                 return;
             }
-            *digits = 0;
         }
         let pm = self.time[3] & 0x80;
-        self.time[3] = match self.time[3] & 0x1F {
+        let hour = self.time[3] & 0x1F;
+        self.time[3] = match hour {
             0x11 => 0x12 | (pm ^ 0x80),
             0x12 => 0x01 | pm,
-            hour => bcd_increment(hour) & 0x1F | pm,
+            0x09 => 0x10 | pm,
+            _ => hour & 0x10 | (hour + 1) & 0x0F | pm,
         };
     }
 }
@@ -508,7 +555,9 @@ mod tests {
     use super::*;
 
     fn cia() -> Cia {
-        Cia::new(CiaModel::Mos6526, 2)
+        let mut cia = Cia::new(CiaModel::Mos6526, 2);
+        cia.write(0xE, 0x80); // 50 Hz mains
+        cia
     }
 
     fn time(cia: &mut Cia) -> [u8; 4] {
@@ -587,7 +636,7 @@ mod tests {
     }
 
     #[test]
-    fn serial_output_finishes_after_sixteen_underflows() {
+    fn serial_register_is_empty_after_fifteen_underflows() {
         let mut cia = cia();
         cia.write(0x4, 9);
         cia.write(0x5, 0);
@@ -599,8 +648,8 @@ mod tests {
             cycles += 1;
             assert!(cycles < 1000);
         }
-        // 16 periods of 10 cycles, plus the start-up delay.
-        assert!((160..170).contains(&cycles), "{cycles}");
+        // 15 periods of 10 cycles, plus the start-up and reporting delays.
+        assert!((150..165).contains(&cycles), "{cycles}");
     }
 
     #[test]

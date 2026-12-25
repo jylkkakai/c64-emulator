@@ -2,7 +2,7 @@
 //! access made on every single cycle.
 
 use c64_core::bus::Bus;
-use c64_core::cpu::{Cpu, Pins, Registers};
+use c64_core::cpu::{Cpu, FLAG_N, FLAG_Z, Pins, Registers};
 use serde::Deserialize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -69,6 +69,8 @@ impl Bus for Recorder {
 /// Runs one case. With `stall`, RDY goes low in a pseudo-random pattern, which must delay
 /// reads without changing anything else.
 fn run(case: &Case, bus: &mut Recorder, stall: &mut Option<u32>) -> Result<(), String> {
+    let ane = case.cycles[0].1 == 0x8B;
+    let operand = case.cycles[1].1;
     for &(addr, value) in &case.initial.ram {
         bus.ram[addr as usize] = value;
     }
@@ -118,7 +120,16 @@ fn run(case: &Case, bus: &mut Recorder, stall: &mut Option<u32>) -> Result<(), S
     if !cpu.at_instruction_start() && !cpu.is_jammed() {
         return Err("the instruction took too many cycles".into());
     }
-    let expected = case.expected.registers();
+    let mut expected = case.expected.registers();
+    if ane {
+        // We use a different constant from the test data: bit 0 is stable.
+        expected.a |= case.initial.x & operand & 1;
+        expected.p &= !(FLAG_Z | FLAG_N);
+        expected.p |= expected.a & FLAG_N;
+        if expected.a == 0 {
+            expected.p |= FLAG_Z;
+        }
+    }
     if cpu.registers() != expected {
         return Err(format!(
             "registers\n  got      {:02X?}\n  expected {:02X?}",
@@ -146,7 +157,10 @@ fn check_opcode(opcode: u8) -> Result<usize, String> {
         ram: vec![0; 0x10000],
         log: Vec::new(),
     };
-    for mut stall in [None, Some(0x2545_F491)] {
+    // A stall changes the result of these: SHA, SHX, SHY, TAS and ANE.
+    let unstable = matches!(opcode, 0x8B | 0x93 | 0x9B | 0x9C | 0x9E | 0x9F);
+    let stalls: &[_] = &[None, Some(0x2545_F491)][..if unstable { 1 } else { 2 }];
+    for &(mut stall) in stalls {
         for case in &cases {
             let stalled = stall.is_some();
             run(case, &mut bus, &mut stall).map_err(|e| {

@@ -88,6 +88,12 @@ pub struct Cpu {
     data: u8,
     /// Address before indexing, needed by the SHA family.
     base: u16,
+    /// RDY held the CPU just before this cycle.
+    held: bool,
+    /// Result of the interrupt poll when that began.
+    held_poll: bool,
+    /// The same for the cycle that corrected the address.
+    held_while_indexing: bool,
 
     /// IRQ line at the end of the previous cycle.
     irq_sampled: bool,
@@ -125,6 +131,9 @@ impl Cpu {
             addr: 0,
             data: 0,
             base: 0,
+            held: false,
+            held_poll: false,
+            held_while_indexing: false,
             irq_sampled: false,
             nmi_line: false,
             nmi_pending: false,
@@ -196,14 +205,25 @@ impl Cpu {
         if pins.rdy || self.next_is_write() {
             // Interrupts are polled just before an instruction's last cycle, so each cycle that
             // turns out to be the last uses the lines and I flag as they were before it.
-            let poll = self.nmi_pending || (self.irq_sampled && !self.flag(FLAG_I));
+            let poll = self.poll();
             self.step(bus, poll);
+            self.held = false;
+        } else {
+            if !self.held {
+                self.held_poll = self.poll();
+            }
+            self.held = true;
         }
         self.irq_sampled = pins.irq;
         if pins.nmi && !self.nmi_line {
             self.nmi_pending = true;
         }
         self.nmi_line = pins.nmi;
+    }
+
+    /// Whether an interrupt is waiting.
+    fn poll(&self) -> bool {
+        self.nmi_pending || (self.irq_sampled && !self.flag(FLAG_I))
     }
 
     fn step(&mut self, bus: &mut impl Bus, poll: bool) {
@@ -269,7 +289,14 @@ impl Cpu {
             (Mode::Imp, _) => {
                 bus.read(self.regs.pc);
                 self.execute_implied();
-                self.finish(poll);
+                // When RDY held the CPU here, CLI and SEI have already changed the flag for the
+                // last poll. An interrupt that was accepted before that still happens.
+                let changes_i = matches!(self.op, Op::Cli | Op::Sei);
+                if self.held && changes_i {
+                    self.finish(self.held_poll || self.poll());
+                } else {
+                    self.finish(poll);
+                }
             }
             (Mode::Imm, _) => {
                 let value = self.fetch_operand(bus);
@@ -492,6 +519,7 @@ impl Cpu {
             self.finish(poll);
         } else {
             self.stage = Stage::Operand(0);
+            self.held_while_indexing = self.held;
         }
     }
 

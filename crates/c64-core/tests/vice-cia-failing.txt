@@ -1,0 +1,23 @@
+# Programs from vice-cia.txt that don't pass yet. docs/PLAN.md says what is missing.
+dd0dtest/dd0dtest.prg
+dd0dtest/dd0dtest.prg with cia-new
+shiftregister/cia-sdr-icr/cia1-sdr-icr-0_7f.prg
+shiftregister/cia-sdr-icr/cia1-sdr-icr-0_7f.prg with cia-new
+shiftregister/cia-sdr-icr/cia1-sdr-icr-1_7f.prg
+shiftregister/cia-sdr-icr/cia1-sdr-icr-1_7f.prg with cia-new
+shiftregister/cia-sdr-icr/cia1-sdr-icr-generic-0_7f.prg
+shiftregister/cia-sdr-icr/cia1-sdr-icr-generic-0_7f.prg with cia-new
+shiftregister/cia-sdr-icr/cia1-sdr-icr-generic-1_7f.prg
+shiftregister/cia-sdr-icr/cia1-sdr-icr-generic-1_7f.prg with cia-new
+shiftregister/cia-sdr-icr/cia1-sdr-icr-test2-0_7f.prg
+shiftregister/cia-sdr-icr/cia1-sdr-icr-test2-0_7f.prg with cia-new
+shiftregister/cia-sdr-icr/cia2-sdr-icr-0_7f.prg
+shiftregister/cia-sdr-icr/cia2-sdr-icr-0_7f.prg with cia-new
+shiftregister/cia-sdr-icr/cia2-sdr-icr-1_7f.prg
+shiftregister/cia-sdr-icr/cia2-sdr-icr-1_7f.prg with cia-new
+shiftregister/cia-sdr-icr/cia2-sdr-icr-generic-0_7f.prg
+shiftregister/cia-sdr-icr/cia2-sdr-icr-generic-0_7f.prg with cia-new
+shiftregister/cia-sdr-icr/cia2-sdr-icr-generic-1_7f.prg
+shiftregister/cia-sdr-icr/cia2-sdr-icr-generic-1_7f.prg with cia-new
+shiftregister/cia-sdr-icr/cia2-sdr-icr-test2-0_7f.prg
+shiftregister/cia-sdr-icr/cia2-sdr-icr-test2-0_7f.prg with cia-new

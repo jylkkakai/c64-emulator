@@ -14,7 +14,18 @@ struct Test {
     program: PathBuf,
     reference: Option<PathBuf>,
     disk: Option<PathBuf>,
+    cia_model: CiaModel,
+    expected: Expected,
     limit: u64,
+}
+
+#[derive(Clone, Copy)]
+enum Expected {
+    Success,
+    /// Programs that report an error when all is well.
+    Error,
+    /// Programs that should stop the CPU or never finish.
+    Timeout,
 }
 
 fn read_tests(list: &str, folder: &Path) -> Vec<Test> {
@@ -23,12 +34,24 @@ fn read_tests(list: &str, folder: &Path) -> Vec<Test> {
         .map(|line| {
             let fields: Vec<&str> = line.split(',').collect();
             let folder = folder.join(fields[0]);
+            // The last field is a disk image or the newer CIA.
+            let option = fields.get(4).copied();
+            let disk = option.filter(|&option| option != "cia-new");
             Test {
-                name: match fields.get(4) {
-                    Some(disk) => format!("{}/{} with {disk}", fields[0], fields[1]),
+                name: match option {
+                    Some(option) => format!("{}/{} with {option}", fields[0], fields[1]),
                     None => format!("{}/{}", fields[0], fields[1]),
                 },
-                disk: fields.get(4).map(|disk| folder.join(disk)),
+                disk: disk.map(|disk| folder.join(disk)),
+                cia_model: match option {
+                    Some("cia-new") => CiaModel::Mos6526A,
+                    _ => CiaModel::Mos6526,
+                },
+                expected: match fields[2] {
+                    "error" => Expected::Error,
+                    "timeout" => Expected::Timeout,
+                    _ => Expected::Success,
+                },
                 program: folder.join(fields[1]),
                 reference: (fields[2] == "screenshot")
                     .then(|| folder.join("references").join(format!("{}.png", fields[1]))),
@@ -75,7 +98,7 @@ fn run(
             test.program.display()
         )
     })?;
-    let mut c64 = C64::new(roms, None, CiaModel::Mos6526);
+    let mut c64 = C64::new(roms, None, test.cia_model);
     if let Some(rom) = drive_rom {
         c64.connect_drive(rom);
         let disk = test.disk.as_ref().map(|path| {
@@ -97,10 +120,11 @@ fn run(
     }
     let result = c64.memory.debug_register;
     let Some(reference) = &test.reference else {
-        return match result {
-            Some(0) => Ok(()),
-            Some(code) => Err(format!("exit code {code:02X}")),
-            None => Err("timed out".into()),
+        return match (test.expected, result) {
+            (Expected::Success, Some(0)) | (Expected::Timeout, None) => Ok(()),
+            (Expected::Error, Some(code)) if code != 0 => Ok(()),
+            (_, Some(code)) => Err(format!("exit code {code:02X}")),
+            (_, None) => Err("timed out".into()),
         };
     };
     // VICE takes its picture at once, which includes the frame in progress.
@@ -216,5 +240,32 @@ fn drive_programs() {
         "drive",
         include_str!("vice-drive.txt"),
         include_str!("vice-drive-failing.txt"),
+    );
+}
+
+#[test]
+fn cia_programs() {
+    run_all(
+        "cia",
+        include_str!("vice-cia.txt"),
+        include_str!("vice-cia-failing.txt"),
+    );
+}
+
+#[test]
+fn cpu_programs() {
+    run_all(
+        "cpu",
+        include_str!("vice-cpu.txt"),
+        include_str!("vice-cpu-failing.txt"),
+    );
+}
+
+#[test]
+fn interrupts_programs() {
+    run_all(
+        "interrupts",
+        include_str!("vice-interrupts.txt"),
+        include_str!("vice-interrupts-failing.txt"),
     );
 }

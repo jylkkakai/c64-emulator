@@ -25,6 +25,7 @@ Options:
 
 C64 options, carried out in the order given:
   --roms FOLDER      ROM images (default roms, or roms/open if that has none)
+  --new-cia          use the later 6526A chips
   --frames N         run N frames; 50 are about a second
   --load FILE        wait for BASIC, then load a .prg or .d64/.g64 file and start it
   --disk FILE        put a .d64/.g64 file in the drive
@@ -158,21 +159,24 @@ fn run(options: Options, out: &mut impl Write) -> Result<(), String> {
 fn run_c64(args: Vec<String>, out: &mut impl Write) -> Result<(), String> {
     let mut steps = Vec::new();
     let mut folder = c64_files::default_rom_folder();
+    let mut cia_model = CiaModel::Mos6526;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let value = match arg.as_str() {
-            "--text" => String::new(),
+            "--text" | "--new-cia" => String::new(),
             "--disk" | "--wav" | "--roms" | "--dump" | "--joystick" | "--load" | "--frames"
             | "--type" | "--screenshot" => args.next().ok_or(format!("{arg} needs a value"))?,
             _ => return Err(format!("unknown option '{arg}'\n{USAGE}")),
         };
         if arg == "--roms" {
             folder = PathBuf::from(value);
+        } else if arg == "--new-cia" {
+            cia_model = CiaModel::Mos6526A;
         } else {
             steps.push((arg, value));
         }
     }
-    let mut c64 = C64::new(c64_files::load_roms(&folder)?, None, CiaModel::Mos6526);
+    let mut c64 = C64::new(c64_files::load_roms(&folder)?, None, cia_model);
     if let Some(rom) = c64_files::load_drive_rom(&folder)? {
         c64.connect_drive(rom);
     }

@@ -24,7 +24,7 @@ Each phase ends with a check that must pass before the next one starts.
 | 4 | Sprites, scrolling, bitmap modes, collisions, joystick, `.prg` loading | Selected VICE test programs match their reference images; a few simple games are playable | done |
 | 5 | SID voices, envelopes, approximate filter, audio output | Register-level tests pass; pitch is measured from rendered audio; a listening check | done |
 | 6 | `.d64` images and cycle-level 1541 emulation | Standard loading works, then a selection of fast loaders | done |
-| 7 | Accuracy: VIC-II and CIA edge cases, SID filter | The VICE test pass rate rises without regressions | |
+| 7 | Accuracy: VIC-II and CIA edge cases, SID filter | The VICE test pass rate rises without regressions | CPU, CIA and interrupts done; VIC-II and SID open |
 
 Phases 0-5 give the basic version. Phases 6-7 are open-ended.
 
@@ -43,15 +43,14 @@ Phases 0-5 give the basic version. Phases 6-7 are open-ended.
 - **Test suites:** `scripts/fetch-test-data.ps1` downloads them to `test-data/`, which
   Git ignores.
 
-## Known CPU gaps (for phase 7)
+## Known CPU gaps
 
-The phase 1 suites can't check these, so they need C64-specific tests:
+All 72 VICE programs in `crates/c64-core/tests/vice-cpu.txt` and all 39 in
+`vice-interrupts.txt` pass. VICE's decimal mode programs aren't in the list: they take very long,
+and the SingleStepTests cover the same ground.
 
-- SHA, SHX, SHY and TAS behave differently when RDY stops the CPU at the wrong moment.
-  This isn't modelled.
-- ANE and LXA depend on a constant that varies between real chips. We use 0xEE.
-- Interrupts arriving while RDY holds the CPU are sampled on every held cycle. That is
-  untested against real C64 behaviour.
+- ANE and LXA depend on a constant that varies between real chips. For ANE we use 0xEF, or 0xEE
+  just after RDY held the CPU, as VICE's documentation recommends. For LXA it is always 0xEE.
 
 ## Known VIC-II gaps
 
@@ -94,9 +93,15 @@ framework.
 
 ## Known CIA and memory gaps
 
-- The old CIA loses a timer B interrupt if its interrupt register is read at just the wrong
-  moment. This isn't modelled.
-- The serial register only produces its completion interrupt; the CNT and SP pins aren't
-  modelled.
-- The time-of-day clock has only our own unit tests behind it.
+VICE's CIA programs are in `crates/c64-core/tests/vice-cia.txt`; the ones that fail are in
+`vice-cia-failing.txt`:
+
+- `dd0dtest` (2): instructions that read and write the interrupt register in the very cycle an
+  interrupt happens.
+- `cia-sdr-icr` (20): the serial register with timer A at its fastest settings.
+
+Also:
+
+- The serial register's CNT and SP pins aren't modelled, so it can't exchange data with devices.
+- 6526 chips from one batch (marked 4485) behave differently. They aren't modelled.
 - Cartridges work without bank switching only.
