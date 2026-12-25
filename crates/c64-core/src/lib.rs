@@ -7,5 +7,6 @@ pub mod cpu;
 pub mod keyboard;
 pub mod machine;
 pub mod memory;
+pub mod sid;
 mod vic;
 pub mod video;

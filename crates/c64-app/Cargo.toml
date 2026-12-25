@@ -10,4 +10,5 @@ path = "src/main.rs"
 [dependencies]
 c64-core = { path = "../c64-core" }
 c64-files = { path = "../c64-files" }
+cpal = "0.16"
 minifb = { version = "0.29", default-features = false, features = ["x11"] }

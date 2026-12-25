@@ -1,8 +1,10 @@
 //! The emulator in a window.
 
+mod audio;
 mod joystick;
 mod keys;
 
+use audio::Audio;
 use c64_core::cia::CiaModel;
 use c64_core::machine::{C64, CLOCK_HZ, CYCLES_PER_LINE, LINES};
 use c64_core::video::{FRAME_HEIGHT, FRAME_WIDTH, PALETTE};
@@ -32,6 +34,18 @@ fn run() -> Result<(), String> {
         let prg = std::fs::read(&file).map_err(|e| format!("{name}: {e}"))?;
         c64.start_prg(&prg).map_err(|e| format!("{name}: {e}"))?;
     }
+
+    let mut audio = match Audio::new() {
+        Ok(audio) => {
+            c64.memory.sid.set_sample_rate(audio.sample_rate());
+            Some(audio)
+        }
+        Err(e) => {
+            eprintln!("No sound: {e}");
+            None
+        }
+    };
+    let mut muted = false;
 
     let mut joystick = Joystick {
         port: 2,
@@ -67,7 +81,15 @@ fn run() -> Result<(), String> {
             .keyboard
             .set_joystick(joystick.port, joystick.switches(&window));
         c64.memory.keyboard.set_joystick(3 - joystick.port, 0);
+        muted ^= window.is_key_pressed(Key::F11, KeyRepeat::No);
         c64.run_frame();
+        if let Some(audio) = &mut audio {
+            let mut samples = c64.memory.sid.take_samples();
+            if muted {
+                samples.fill(0.0);
+            }
+            c64.memory.sid.set_sample_rate(audio.play(&samples));
+        }
         for (pixel, &color) in pixels.iter_mut().zip(c64.frame()) {
             *pixel = PALETTE[color as usize];
         }

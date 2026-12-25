@@ -4,6 +4,7 @@ use crate::bus::Bus;
 use crate::cia::{Cia, CiaModel};
 use crate::keyboard::Keyboard;
 use crate::machine::TOD_PERIOD;
+use crate::sid::Sid;
 use crate::vic::{Vic, VicBus};
 
 pub const LORAM: u8 = 0x01;
@@ -137,6 +138,7 @@ pub struct Memory {
     pub restore_key: bool,
     pub cia1: Cia,
     pub cia2: Cia,
+    pub sid: Sid,
     pub(crate) vic: Vic,
     pub(crate) cycle: u64,
     roms: Roms,
@@ -156,6 +158,7 @@ impl Memory {
             restore_key: false,
             cia1: Cia::new(model, TOD_PERIOD),
             cia2: Cia::new(model, TOD_PERIOD),
+            sid: Sid::new(),
             vic: Vic::new(),
             cycle: 0,
             roms,
@@ -170,6 +173,7 @@ impl Memory {
     pub(crate) fn reset(&mut self, model: CiaModel) {
         self.cia1 = Cia::new(model, TOD_PERIOD);
         self.cia2 = Cia::new(model, TOD_PERIOD);
+        self.sid.reset();
         self.vic = Vic::new();
         self.port = CpuPort::new();
     }
@@ -179,6 +183,7 @@ impl Memory {
         self.update_light_pen();
         self.cia1.tick();
         self.cia2.tick();
+        self.sid.tick();
         self.vic.tick(&VicBus {
             ram: &self.ram,
             character: &self.roms.character,
@@ -222,8 +227,7 @@ impl Memory {
     fn read_io(&mut self, addr: u16) -> u8 {
         match addr >> 8 & 0x0F {
             0x0..=0x3 => self.vic.read(addr as u8),
-            // SID, from phase 5.
-            0x4..=0x7 => 0,
+            0x4..=0x7 => self.sid.read(addr as u8),
             0x8..=0xB => self.color_ram[(addr & 0x3FF) as usize] | self.vic.phi1_data() & 0xF0,
             0xC => {
                 let (a, b) = self.port_lines();
@@ -240,7 +244,12 @@ impl Memory {
     fn write_io(&mut self, addr: u16, value: u8) {
         match addr >> 8 & 0x0F {
             0x0..=0x3 => self.vic.write(addr as u8, value),
-            0x7 if addr == 0xD7FF => self.debug_register = Some(value),
+            0x4..=0x7 => {
+                if addr == 0xD7FF {
+                    self.debug_register = Some(value);
+                }
+                self.sid.write(addr as u8, value);
+            }
             0x8..=0xB => self.color_ram[(addr & 0x3FF) as usize] = value & 0x0F,
             0xC => {
                 self.cia1.write(addr as u8, value);

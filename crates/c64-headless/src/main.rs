@@ -30,7 +30,10 @@ C64 options, carried out in the order given:
   --type TEXT        type on the keyboard; \\n is RETURN
   --text             print the text screen
   --dump FROM-TO     print RAM, hex and inclusive
-  --screenshot FILE  save the picture as a PNG";
+  --screenshot FILE  save the picture as a PNG
+  --wav FILE         record the sound from here to the end";
+
+const SAMPLE_RATE: u32 = 48_000;
 
 struct Options {
     loads: Vec<(String, u16)>,
@@ -157,7 +160,7 @@ fn run_c64(args: Vec<String>, out: &mut impl Write) -> Result<(), String> {
     while let Some(arg) = args.next() {
         let value = match arg.as_str() {
             "--text" => String::new(),
-            "--roms" | "--dump" | "--joystick" | "--load" | "--frames" | "--type"
+            "--wav" | "--roms" | "--dump" | "--joystick" | "--load" | "--frames" | "--type"
             | "--screenshot" => args.next().ok_or(format!("{arg} needs a value"))?,
             _ => return Err(format!("unknown option '{arg}'\n{USAGE}")),
         };
@@ -168,6 +171,7 @@ fn run_c64(args: Vec<String>, out: &mut impl Write) -> Result<(), String> {
         }
     }
     let mut c64 = C64::new(c64_files::load_roms(&folder)?, None, CiaModel::Mos6526);
+    let mut recording = None;
     for (step, value) in steps {
         match step.as_str() {
             "--frames" => {
@@ -208,9 +212,16 @@ fn run_c64(args: Vec<String>, out: &mut impl Write) -> Result<(), String> {
                         .map_err(|e| e.to_string())?;
                 }
             }
+            "--wav" => {
+                c64.memory.sid.set_sample_rate(SAMPLE_RATE as f64);
+                recording = Some(PathBuf::from(value));
+            }
             "--text" => write!(out, "{}", c64.screen_text()).map_err(|e| e.to_string())?,
             _ => c64_files::save_png(&PathBuf::from(value), c64.frame())?,
         }
+    }
+    if let Some(path) = recording {
+        c64_files::save_wav(&path, SAMPLE_RATE, &c64.memory.sid.take_samples())?;
     }
     out.flush().map_err(|e| e.to_string())
 }

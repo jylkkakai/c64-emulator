@@ -60,3 +60,24 @@ pub fn save_png(path: &Path, frame: &[u8]) -> Result<(), String> {
         .write_image_data(frame)
         .map_err(|e| error(e.to_string()))
 }
+
+/// Saves sound (one channel, values from -1 to 1) as a 16-bit WAV file.
+pub fn save_wav(path: &Path, sample_rate: u32, samples: &[f32]) -> Result<(), String> {
+    let size = samples.len() as u32 * 2;
+    let mut data = Vec::with_capacity(44 + size as usize);
+    data.extend(b"RIFF");
+    data.extend((36 + size).to_le_bytes());
+    data.extend(b"WAVEfmt ");
+    data.extend(16u32.to_le_bytes());
+    // Uncompressed, one channel.
+    data.extend([1, 0, 1, 0]);
+    data.extend(sample_rate.to_le_bytes());
+    data.extend((sample_rate * 2).to_le_bytes());
+    data.extend([2, 0, 16, 0]);
+    data.extend(b"data");
+    data.extend(size.to_le_bytes());
+    for &sample in samples {
+        data.extend(((sample * 32767.0) as i16).to_le_bytes());
+    }
+    std::fs::write(path, data).map_err(|e| format!("{}: {e}", path.display()))
+}

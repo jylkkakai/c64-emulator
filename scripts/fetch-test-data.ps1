@@ -49,14 +49,17 @@ $names = (Invoke-WebRequest -UseBasicParsing "$url/").Links.href |
 if ($names.Count -lt 280) { throw "expected about 290 programs at $url, found $($names.Count)" }
 Get-Files $url (Join-Path $root 'lorenz') $names
 
-# VIC-II tests, with reference pictures for those that need one.
-$files = foreach ($line in Get-Content (Join-Path $project 'crates\c64-core\tests\vice-vicii.txt')) {
-    if ($line -notlike '#*') {
-        $folder, $program, $kind, $null = $line -split ','
-        "$folder/$program"
-        if ($kind -eq 'screenshot') { "$folder/references/$program.png" }
+# Chip tests, with reference pictures for those that need one.
+foreach ($chip in 'VICII', 'SID') {
+    $name = $chip.ToLower()
+    $files = foreach ($line in Get-Content (Join-Path $project "crates\c64-core\tests\vice-$name.txt")) {
+        if ($line -notlike '#*') {
+            $folder, $program, $kind, $null = $line -split ','
+            "$folder/$program"
+            if ($kind -eq 'screenshot') { "$folder/references/$program.png" }
+        }
     }
+    Get-Files "$vice/$chip" (Join-Path $root $name) $files
 }
-Get-Files "$vice/VICII" (Join-Path $root 'vicii') $files
 
 Write-Host 'Test data ready.'

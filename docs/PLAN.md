@@ -22,7 +22,7 @@ Each phase ends with a check that must pass before the next one starts.
 | 2 | 6510 I/O port, memory banking, CIA timers and interrupts, keyboard matrix | Unit tests cover all banking modes; the CPU and basic CIA parts of the Lorenz suite pass | done |
 | 3 | VIC-II text mode, raster interrupts, badlines, window | Boots to `READY.`; a typed BASIC program gives the right output | done |
 | 4 | Sprites, scrolling, bitmap modes, collisions, joystick, `.prg` loading | Selected VICE test programs match their reference images; a few simple games are playable | done |
-| 5 | SID voices, envelopes, approximate filter, audio output | Register-level tests pass; pitch is measured from rendered audio; a listening check | |
+| 5 | SID voices, envelopes, approximate filter, audio output | Register-level tests pass; pitch is measured from rendered audio; a listening check | done |
 | 6 | `.d64` images and cycle-level 1541 emulation | Standard loading works, then a selection of fast loaders | |
 | 7 | Accuracy: VIC-II and CIA edge cases, SID filter | The VICE test pass rate rises without regressions | |
 
@@ -65,6 +65,18 @@ The phase 1 suites can't check these, so they need C64-specific tests:
 - `sbsprf24-164` and `test-136-2a` (2): data of sprites shown in the side border.
 
 Only the PAL 6569 is modelled. The later 8565 differs in some of these details.
+
+## Known SID gaps
+
+Only the 6581 is modelled. 95 of the 100 VICE programs in `crates/c64-core/tests/vice-sid.txt`
+pass.
+
+- The other 5, in `vice-sid-failing.txt`, change the noise register through combined waveforms and
+  the test bit, which hardly any program does.
+- Combined waveforms are approximated, so instruments that use them sound different.
+- The filter is a simple linear model of an average chip. Real 6581s distort, and differ from each
+  other.
+- The paddle inputs always read as not connected.
 
 ## Known CIA and memory gaps
 

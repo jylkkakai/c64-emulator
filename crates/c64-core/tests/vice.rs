@@ -1,6 +1,5 @@
-//! The VICE project's VIC-II test programs. They report through $D7FF, and many are judged by
-//! comparing the picture with a reference. `vice-vicii-failing.txt` lists those we don't pass
-//! yet: the test fails if one of the others breaks, or if a listed one starts to pass.
+//! The VICE project's test programs. They report through $D7FF, and many are judged by comparing
+//! the picture with a reference. The `-failing.txt` lists name those we don't pass yet: the test fails if one of the others breaks, or if a listed one starts to pass.
 
 use c64_core::cia::CiaModel;
 use c64_core::machine::C64;
@@ -16,13 +15,12 @@ struct Test {
     limit: u64,
 }
 
-fn read_tests(root: &Path) -> Vec<Test> {
-    include_str!("vice-vicii.txt")
-        .lines()
+fn read_tests(list: &str, folder: &Path) -> Vec<Test> {
+    list.lines()
         .filter(|line| !line.starts_with('#'))
         .map(|line| {
             let fields: Vec<&str> = line.split(',').collect();
-            let folder = root.join("test-data/vicii").join(fields[0]);
+            let folder = folder.join(fields[0]);
             Test {
                 name: format!("{}/{}", fields[0], fields[1]),
                 program: folder.join(fields[1]),
@@ -111,8 +109,7 @@ fn run(test: &Test, roms: Roms, output: Option<&Path>) -> Result<(), String> {
 
 /// Set VICE_TEST to run only tests whose name contains it, and VICE_OUTPUT to a folder to
 /// save our pictures there.
-#[test]
-fn vicii_programs() {
+fn run_all(chip: &str, list: &str, known: &str) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     if !root.join("roms/kernal.bin").exists() {
         println!("skipped: no original ROMs");
@@ -121,7 +118,7 @@ fn vicii_programs() {
     let roms = c64_files::load_roms(&root.join("roms")).unwrap();
     let filter = std::env::var("VICE_TEST").unwrap_or_default();
     let output = std::env::var_os("VICE_OUTPUT").map(PathBuf::from);
-    let mut tests = read_tests(&root);
+    let mut tests = read_tests(list, &root.join("test-data").join(chip));
     tests.retain(|test| test.name.contains(&filter));
 
     let next = AtomicUsize::new(0);
@@ -145,7 +142,7 @@ fn vicii_programs() {
     });
     results.sort_by_key(|(name, _)| *name);
 
-    let known: Vec<&str> = include_str!("vice-vicii-failing.txt")
+    let known: Vec<&str> = known
         .lines()
         .filter(|line| !line.starts_with('#'))
         .collect();
@@ -164,5 +161,23 @@ fn vicii_programs() {
         surprises.is_empty(),
         "{passed} pass; unexpected:\n{}",
         surprises.join("\n")
+    );
+}
+
+#[test]
+fn vicii_programs() {
+    run_all(
+        "vicii",
+        include_str!("vice-vicii.txt"),
+        include_str!("vice-vicii-failing.txt"),
+    );
+}
+
+#[test]
+fn sid_programs() {
+    run_all(
+        "sid",
+        include_str!("vice-sid.txt"),
+        include_str!("vice-sid-failing.txt"),
     );
 }
