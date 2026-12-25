@@ -1,0 +1,11 @@
+[workspace]
+resolver = "3"
+members = ["crates/c64-core", "crates/c64-headless"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+# The CPU suites run millions of instructions, so optimise debug and test builds too.
+[profile.dev]
+opt-level = 2

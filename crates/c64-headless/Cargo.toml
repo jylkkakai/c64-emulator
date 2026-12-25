@@ -1,0 +1,7 @@
+[package]
+name = "c64-headless"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+c64-core = { path = "../c64-core" }
