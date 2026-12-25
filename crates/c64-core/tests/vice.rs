@@ -2,6 +2,7 @@
 //! the picture with a reference. The `-failing.txt` lists name those we don't pass yet: the test fails if one of the others breaks, or if a listed one starts to pass.
 
 use c64_core::cia::CiaModel;
+use c64_core::drive::{Disk, ROM_SIZE};
 use c64_core::machine::C64;
 use c64_core::memory::Roms;
 use c64_core::video::{FRAME_WIDTH, PALETTE};
@@ -12,6 +13,7 @@ struct Test {
     name: String,
     program: PathBuf,
     reference: Option<PathBuf>,
+    disk: Option<PathBuf>,
     limit: u64,
 }
 
@@ -22,7 +24,11 @@ fn read_tests(list: &str, folder: &Path) -> Vec<Test> {
             let fields: Vec<&str> = line.split(',').collect();
             let folder = folder.join(fields[0]);
             Test {
-                name: format!("{}/{}", fields[0], fields[1]),
+                name: match fields.get(4) {
+                    Some(disk) => format!("{}/{} with {disk}", fields[0], fields[1]),
+                    None => format!("{}/{}", fields[0], fields[1]),
+                },
+                disk: fields.get(4).map(|disk| folder.join(disk)),
                 program: folder.join(fields[1]),
                 reference: (fields[2] == "screenshot")
                     .then(|| folder.join("references").join(format!("{}.png", fields[1]))),
@@ -57,7 +63,12 @@ fn read_reference(path: &Path) -> Vec<u8> {
         .collect()
 }
 
-fn run(test: &Test, roms: Roms, output: Option<&Path>) -> Result<(), String> {
+fn run(
+    test: &Test,
+    roms: Roms,
+    drive_rom: Option<Box<[u8; ROM_SIZE]>>,
+    output: Option<&Path>,
+) -> Result<(), String> {
     let program = std::fs::read(&test.program).map_err(|e| {
         format!(
             "{}: {e}\nRun scripts/fetch-test-data.ps1 first.",
@@ -65,6 +76,14 @@ fn run(test: &Test, roms: Roms, output: Option<&Path>) -> Result<(), String> {
         )
     })?;
     let mut c64 = C64::new(roms, None, CiaModel::Mos6526);
+    if let Some(rom) = drive_rom {
+        c64.connect_drive(rom);
+        let disk = test.disk.as_ref().map(|path| {
+            let image = std::fs::read(path).unwrap();
+            Disk::from_image(&image).unwrap()
+        });
+        c64.memory.drive.as_mut().unwrap().insert(disk);
+    }
     while !c64.screen_text().contains("READY.") {
         c64.run_frame();
     }
@@ -116,6 +135,15 @@ fn run_all(chip: &str, list: &str, known: &str) {
         return;
     }
     let roms = c64_files::load_roms(&root.join("roms")).unwrap();
+    // The other tests run without the drive, which saves time.
+    let mut drive_rom = None;
+    if chip == "drive" {
+        drive_rom = c64_files::load_drive_rom(&root.join("roms")).unwrap();
+        if drive_rom.is_none() {
+            println!("skipped: no drive ROM");
+            return;
+        }
+    }
     let filter = std::env::var("VICE_TEST").unwrap_or_default();
     let output = std::env::var_os("VICE_OUTPUT").map(PathBuf::from);
     let mut tests = read_tests(list, &root.join("test-data").join(chip));
@@ -129,7 +157,7 @@ fn run_all(chip: &str, list: &str, known: &str) {
             while let Some(test) = tests.get(next.fetch_add(1, Ordering::Relaxed)) {
                 results.push((
                     test.name.as_str(),
-                    run(test, roms.clone(), output.as_deref()),
+                    run(test, roms.clone(), drive_rom.clone(), output.as_deref()),
                 ));
             }
             results
@@ -179,5 +207,14 @@ fn sid_programs() {
         "sid",
         include_str!("vice-sid.txt"),
         include_str!("vice-sid-failing.txt"),
+    );
+}
+
+#[test]
+fn drive_programs() {
+    run_all(
+        "drive",
+        include_str!("vice-drive.txt"),
+        include_str!("vice-drive-failing.txt"),
     );
 }

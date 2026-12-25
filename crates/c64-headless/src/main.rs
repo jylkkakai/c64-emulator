@@ -4,6 +4,7 @@
 use c64_core::bus::{Bus, FlatRam};
 use c64_core::cia::CiaModel;
 use c64_core::cpu::{Cpu, FLAG_I, Pins, Registers};
+use c64_core::drive::Disk;
 use c64_core::keyboard::joystick;
 use c64_core::machine::C64;
 use std::io::{BufWriter, Write};
@@ -25,7 +26,8 @@ Options:
 C64 options, carried out in the order given:
   --roms FOLDER      ROM images (default roms, or roms/open if that has none)
   --frames N         run N frames; 50 are about a second
-  --load FILE        wait for BASIC, load a .prg file and start it
+  --load FILE        wait for BASIC, then load a .prg or .d64/.g64 file and start it
+  --disk FILE        put a .d64/.g64 file in the drive
   --joystick SWITCHES  hold joystick 2 from now on: any of UDLRF, or - to let go
   --type TEXT        type on the keyboard; \\n is RETURN
   --text             print the text screen
@@ -160,8 +162,8 @@ fn run_c64(args: Vec<String>, out: &mut impl Write) -> Result<(), String> {
     while let Some(arg) = args.next() {
         let value = match arg.as_str() {
             "--text" => String::new(),
-            "--wav" | "--roms" | "--dump" | "--joystick" | "--load" | "--frames" | "--type"
-            | "--screenshot" => args.next().ok_or(format!("{arg} needs a value"))?,
+            "--disk" | "--wav" | "--roms" | "--dump" | "--joystick" | "--load" | "--frames"
+            | "--type" | "--screenshot" => args.next().ok_or(format!("{arg} needs a value"))?,
             _ => return Err(format!("unknown option '{arg}'\n{USAGE}")),
         };
         if arg == "--roms" {
@@ -171,6 +173,9 @@ fn run_c64(args: Vec<String>, out: &mut impl Write) -> Result<(), String> {
         }
     }
     let mut c64 = C64::new(c64_files::load_roms(&folder)?, None, CiaModel::Mos6526);
+    if let Some(rom) = c64_files::load_drive_rom(&folder)? {
+        c64.connect_drive(rom);
+    }
     let mut recording = None;
     for (step, value) in steps {
         match step.as_str() {
@@ -181,8 +186,20 @@ fn run_c64(args: Vec<String>, out: &mut impl Write) -> Result<(), String> {
                 (0..frames).for_each(|_| c64.run_frame());
             }
             "--load" => {
-                let prg = std::fs::read(&value).map_err(|e| format!("{value}: {e}"))?;
-                c64.start_prg(&prg).map_err(|e| format!("{value}: {e}"))?;
+                let error = |e: String| format!("{value}: {e}");
+                let data = std::fs::read(&value).map_err(|e| error(e.to_string()))?;
+                if value.to_lowercase().ends_with("64") {
+                    let disk = Disk::from_image(&data).map_err(error)?;
+                    c64.start_disk(disk).map_err(error)?;
+                } else {
+                    c64.start_prg(&data).map_err(error)?;
+                }
+            }
+            "--disk" => {
+                let data = std::fs::read(&value).map_err(|e| format!("{value}: {e}"))?;
+                let disk = Disk::from_image(&data).map_err(|e| format!("{value}: {e}"))?;
+                let drive = c64.memory.drive.as_mut().ok_or("no drive ROM")?;
+                drive.insert(Some(disk));
             }
             "--joystick" => {
                 let switches = value.chars().try_fold(0, |sum, c| {

@@ -2,8 +2,9 @@
 
 A Commodore 64 emulator in Rust, stepped one clock cycle at a time. It models a PAL machine.
 
-**Status:** in development. It boots to BASIC, loads `.prg` files, and runs games with sound and
-a joystick on the keyboard. There is no disk drive or tape yet. See the [plan](docs/PLAN.md) for the phases, their status and the known gaps.
+**Status:** in development. It boots to BASIC, loads `.prg` files and disks, and runs games with
+sound and a joystick on the keyboard. There is no tape or cartridge support in the app yet. See the
+[plan](docs/PLAN.md) for the phases, their status and the known gaps.
 
 ## Layout
 
@@ -33,7 +34,17 @@ To load and start a program, add its name:
 cargo run --release -p c64-app -- game.prg
 ```
 
-Games that load more files while running need the disk drive, so they don't work yet.
+The same works with disk images (`.d64` and `.g64`), if the drive's ROM is there (see
+[ROMs](#roms)). The emulator loads and runs the first program, at the speed of a real 1541, so
+expect to wait. For games on several disks, list them all and press Page Down to change disks:
+
+```
+cargo run --release -p c64-app -- side1.d64 side2.d64
+```
+
+The title bar shows `[disk]` while the drive's light is on. What programs save goes back into the
+`.d64` file when you change disks or close the window. `.g64` files, `.d64` files with error
+information and read-only files are write-protected.
 
 The keyboard is mapped by position, so SHIFT+2 types a quote, as on the C64. Special keys:
 
@@ -46,6 +57,7 @@ The keyboard is mapped by position, so SHIFT+2 types a quote, as on the C64. Spe
 | ` | Left arrow |
 | Delete | Up arrow |
 | Insert | Pound |
+| Page Down | Insert the next disk |
 | F11 | Sound off or on |
 | F12 | Reset the machine |
 
@@ -63,6 +75,9 @@ The emulator reads `basic.bin` (8,192 bytes), `kernal.bin` (8,192 bytes) and `ch
 (4,096 bytes) from `roms`. If they aren't there, it uses the MEGA65 project's
 [Open ROMs](https://github.com/MEGA65/open-roms) from `roms/open`. Those can't do calculations in
 BASIC yet and are less compatible.
+
+Disks also need the 1541 drive's ROM, `dos1541.bin` (16,384 bytes). There is no open-source
+replacement for it here; without it the emulator runs with no drive.
 
 The original ROMs are copyrighted and not included. Use `--roms FOLDER` for another folder.
 
@@ -87,8 +102,8 @@ The tests use:
 - [Klaus Dormann's 6502 functional test](https://github.com/Klaus2m5/6502_65C02_functional_tests)
 - Wolfgang Lorenz's C64 Emulator Test Suite, from the
   [VICE](https://vice-emu.sourceforge.io) project
-- 168 VIC-II and 100 SID programs from VICE's test bench. The ones that don't pass yet are listed
-  in the `-failing.txt` files in `crates/c64-core/tests`.
+- 168 VIC-II, 100 SID and 46 disk drive programs from VICE's test bench. The ones that don't pass
+  yet are listed in the `-failing.txt` files in `crates/c64-core/tests`.
 
 ## Headless runner
 

@@ -142,6 +142,11 @@ impl Cpu {
         self.interrupt_next = false;
     }
 
+    /// The SO input, which only the CPU in a disk drive uses.
+    pub fn set_overflow(&mut self) {
+        self.regs.p |= FLAG_V;
+    }
+
     pub fn registers(&self) -> Registers {
         self.regs
     }

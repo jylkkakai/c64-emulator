@@ -2,6 +2,7 @@
 
 use crate::bus::Bus;
 use crate::cia::{Cia, CiaModel};
+use crate::drive::{Drive, SerialLines};
 use crate::keyboard::Keyboard;
 use crate::machine::TOD_PERIOD;
 use crate::sid::Sid;
@@ -139,6 +140,8 @@ pub struct Memory {
     pub cia1: Cia,
     pub cia2: Cia,
     pub sid: Sid,
+    /// Disk drive with device number 8.
+    pub drive: Option<Drive>,
     pub(crate) vic: Vic,
     pub(crate) cycle: u64,
     roms: Roms,
@@ -159,6 +162,7 @@ impl Memory {
             cia1: Cia::new(model, TOD_PERIOD),
             cia2: Cia::new(model, TOD_PERIOD),
             sid: Sid::new(),
+            drive: None,
             vic: Vic::new(),
             cycle: 0,
             roms,
@@ -174,6 +178,9 @@ impl Memory {
         self.cia1 = Cia::new(model, TOD_PERIOD);
         self.cia2 = Cia::new(model, TOD_PERIOD);
         self.sid.reset();
+        if let Some(drive) = &mut self.drive {
+            drive.reset();
+        }
         self.vic = Vic::new();
         self.port = CpuPort::new();
     }
@@ -184,6 +191,10 @@ impl Memory {
         self.cia1.tick();
         self.cia2.tick();
         self.sid.tick();
+        let lines = self.serial_outputs();
+        if let Some(drive) = &mut self.drive {
+            drive.tick(lines);
+        }
         self.vic.tick(&VicBus {
             ram: &self.ram,
             character: &self.roms.character,
@@ -203,6 +214,29 @@ impl Memory {
     fn port_lines(&self) -> (u8, u8) {
         self.keyboard
             .lines(self.cia1.output_a(), self.cia1.output_b())
+    }
+
+    /// The serial bus lines the computer pulls low.
+    fn serial_outputs(&self) -> SerialLines {
+        let port = self.cia2.output_a();
+        SerialLines {
+            atn: port & 0x08 != 0,
+            clock: port & 0x10 != 0,
+            data: port & 0x20 != 0,
+        }
+    }
+
+    /// CIA 2 port A with the serial bus: CLK and DATA (bits 6 and 7) are high unless the
+    /// computer or the drive pulls them low.
+    fn serial_pins(&self) -> u8 {
+        let own = self.serial_outputs();
+        let drive = self
+            .drive
+            .as_ref()
+            .map_or(SerialLines::default(), |drive| drive.outputs(own.atn));
+        self.cia2.output_a() & 0x3F
+            | (!(own.clock || drive.clock) as u8) << 6
+            | (!(own.data || drive.data) as u8) << 7
     }
 
     /// The 16 KiB bank the VIC-II sees, from inverted CIA 2 outputs.
@@ -234,8 +268,8 @@ impl Memory {
                 self.cia1.read(addr as u8, a, b)
             }
             0xD => {
-                let (a, b) = (self.cia2.output_a(), self.cia2.output_b());
-                self.cia2.read(addr as u8, serial_bus_lines(a), b)
+                let (a, b) = (self.serial_pins(), self.cia2.output_b());
+                self.cia2.read(addr as u8, a, b)
             }
             _ => self.vic.phi1_data(),
         }
@@ -259,12 +293,6 @@ impl Memory {
             _ => {}
         }
     }
-}
-
-/// CIA 2 port A with nothing on the serial bus: the CLK and DATA inputs (bits 6 and 7) see the
-/// computer's own outputs (bits 4 and 5) inverted.
-fn serial_bus_lines(outputs: u8) -> u8 {
-    outputs & (!(outputs << 2) & 0xC0 | 0x3F)
 }
 
 impl Bus for Memory {

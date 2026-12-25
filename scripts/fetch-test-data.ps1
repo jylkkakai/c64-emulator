@@ -50,16 +50,17 @@ if ($names.Count -lt 280) { throw "expected about 290 programs at $url, found $(
 Get-Files $url (Join-Path $root 'lorenz') $names
 
 # Chip tests, with reference pictures for those that need one.
-foreach ($chip in 'VICII', 'SID') {
+foreach ($chip in 'VICII', 'SID', 'drive') {
     $name = $chip.ToLower()
     $files = foreach ($line in Get-Content (Join-Path $project "crates\c64-core\tests\vice-$name.txt")) {
         if ($line -notlike '#*') {
-            $folder, $program, $kind, $null = $line -split ','
+            $folder, $program, $kind, $null, $disk = $line -split ','
             "$folder/$program"
             if ($kind -eq 'screenshot') { "$folder/references/$program.png" }
+            if ($disk) { "$folder/$disk" }
         }
     }
-    Get-Files "$vice/$chip" (Join-Path $root $name) $files
+    Get-Files "$vice/$chip" (Join-Path $root $name) ($files | Select-Object -Unique)
 }
 
 Write-Host 'Test data ready.'

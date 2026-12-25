@@ -23,7 +23,7 @@ Each phase ends with a check that must pass before the next one starts.
 | 3 | VIC-II text mode, raster interrupts, badlines, window | Boots to `READY.`; a typed BASIC program gives the right output | done |
 | 4 | Sprites, scrolling, bitmap modes, collisions, joystick, `.prg` loading | Selected VICE test programs match their reference images; a few simple games are playable | done |
 | 5 | SID voices, envelopes, approximate filter, audio output | Register-level tests pass; pitch is measured from rendered audio; a listening check | done |
-| 6 | `.d64` images and cycle-level 1541 emulation | Standard loading works, then a selection of fast loaders | |
+| 6 | `.d64` images and cycle-level 1541 emulation | Standard loading works, then a selection of fast loaders | done |
 | 7 | Accuracy: VIC-II and CIA edge cases, SID filter | The VICE test pass rate rises without regressions | |
 
 Phases 0-5 give the basic version. Phases 6-7 are open-ended.
@@ -38,7 +38,7 @@ Phases 0-5 give the basic version. Phases 6-7 are open-ended.
 
 ## Needed from outside the repository
 
-- **ROMs:** see the README. Phase 6 also needs a 1541 ROM.
+- **ROMs:** see the README. The disk drive also needs a 1541 ROM.
 - **VICE:** optional, useful as a reference from phase 3.
 - **Test suites:** `scripts/fetch-test-data.ps1` downloads them to `test-data/`, which
   Git ignores.
@@ -77,6 +77,20 @@ pass.
 - The filter is a simple linear model of an average chip. Real 6581s distort, and differ from each
   other.
 - The paddle inputs always read as not connected.
+
+## Known disk drive gaps
+
+45 of the 46 VICE programs in `crates/c64-core/tests/vice-drive.txt` pass. VICE's long-running
+`1541-testsuite` and the tests that need `.p64` images are not in the list. These loaders were also
+tried by hand: Krill's loader (r194 test disk), and Covert Bitops' loader examples and game
+framework.
+
+- `drive-emu-check`: the head moves at once, while a real one takes time to settle.
+- Copy protections that depend on weak bits, or on exact speed changes within a track, won't work.
+- `.g64` images can't be written to.
+- There is one drive, always number 8.
+- The VIAs' shift registers and handshake outputs are only partly modelled. A 1541 doesn't use
+  them.
 
 ## Known CIA and memory gaps
 

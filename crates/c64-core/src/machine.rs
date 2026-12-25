@@ -3,6 +3,7 @@
 use crate::bus::Bus;
 use crate::cia::CiaModel;
 use crate::cpu::{Cpu, Pins};
+use crate::drive::{Disk, Drive, ROM_SIZE};
 use crate::keyboard::Key;
 use crate::memory::{Cartridge, Memory, Roms};
 
@@ -34,6 +35,11 @@ impl C64 {
     pub fn reset(&mut self) {
         self.cpu.reset();
         self.memory.reset(self.cia_model);
+    }
+
+    /// Connects a 1541 as device 8.
+    pub fn connect_drive(&mut self, rom: Box<[u8; ROM_SIZE]>) {
+        self.memory.drive = Some(Drive::new(rom));
     }
 
     /// Cycles run since power-on.
@@ -116,11 +122,30 @@ impl C64 {
 
     /// Waits for BASIC to start if it hasn't yet, then loads a .prg file and starts it.
     pub fn start_prg(&mut self, prg: &[u8]) -> Result<(), String> {
+        self.wait_for_basic()?;
+        let command = self.load_prg(prg)?;
+        self.type_text(&command);
+        Ok(())
+    }
+
+    /// Waits for BASIC to start if it hasn't yet, then inserts a disk and types the commands
+    /// to load and run its first program. Loading then takes a while.
+    pub fn start_disk(&mut self, disk: Disk) -> Result<(), String> {
+        let drive = self.memory.drive.as_mut().ok_or("no disk drive")?;
+        drive.insert(Some(disk));
+        self.wait_for_basic()?;
+        self.type_text("load\"*\",8,1\n");
+        // The keyboard buffer keeps this until loading is done.
+        const COMMAND: &[u8] = b"RUN\r";
+        self.memory.ram[0x277..][..COMMAND.len()].copy_from_slice(COMMAND);
+        self.memory.ram[0xC6] = COMMAND.len() as u8;
+        Ok(())
+    }
+
+    fn wait_for_basic(&mut self) -> Result<(), String> {
         // Starting up takes about 2.5 seconds, or 125 frames.
         for _ in 0..500 {
             if self.screen_text().contains("READY.") {
-                let command = self.load_prg(prg)?;
-                self.type_text(&command);
                 return Ok(());
             }
             self.run_frame();

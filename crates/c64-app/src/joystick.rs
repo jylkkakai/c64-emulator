@@ -32,15 +32,14 @@ pub struct Joystick {
 }
 
 impl Joystick {
-    /// Handles F9 and F10. Returns whether a setting changed.
-    pub fn change_settings(&mut self, window: &Window) -> bool {
+    /// Handles F9 and F10.
+    pub fn change_settings(&mut self, window: &Window) {
         let arrows = window.is_key_pressed(Key::F9, KeyRepeat::No);
         let port = window.is_key_pressed(Key::F10, KeyRepeat::No);
         self.use_arrows ^= arrows;
         if port {
             self.port = 3 - self.port;
         }
-        arrows || port
     }
 
     /// The closed switches.

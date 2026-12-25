@@ -4,6 +4,7 @@
 pub mod bus;
 pub mod cia;
 pub mod cpu;
+pub mod drive;
 pub mod keyboard;
 pub mod machine;
 pub mod memory;

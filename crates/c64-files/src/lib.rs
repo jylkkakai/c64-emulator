@@ -1,5 +1,6 @@
 //! File access shared by the programs, which the core leaves out.
 
+use c64_core::drive::ROM_SIZE;
 use c64_core::memory::Roms;
 use c64_core::video::{FRAME_HEIGHT, FRAME_WIDTH, PALETTE};
 use std::fs::File;
@@ -36,6 +37,19 @@ pub fn load_roms(folder: &Path) -> Result<Roms, String> {
         kernal: load(folder, "kernal.bin")?,
         character: load(folder, "chargen.bin")?,
     })
+}
+
+/// Loads `dos1541.bin` from the ROM folder, if it is there.
+pub fn load_drive_rom(folder: &Path) -> Result<Option<Box<[u8; ROM_SIZE]>>, String> {
+    let path = folder.join("dos1541.bin");
+    if !path.exists() {
+        return Ok(None);
+    }
+    let data = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let size = data.len();
+    let rom = data.into_boxed_slice().try_into();
+    rom.map(Some)
+        .map_err(|_| format!("{} is {size} bytes instead of {ROM_SIZE}", path.display()))
 }
 
 /// Saves a frame of colour numbers as a PNG with the C64 palette.
