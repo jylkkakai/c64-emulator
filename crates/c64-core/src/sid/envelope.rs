@@ -3,19 +3,21 @@
 //! The internal delays follow the published analysis of the chip in the reSID project. Programs
 //! can see them through $D41C, and music depends on some of them, such as the "ADSR delay bug".
 
+use serde::{Deserialize, Serialize};
+
 /// Clock cycles per step, minus one, for each rate setting.
 const RATE_PERIODS: [u16; 16] = [
     8, 31, 62, 94, 148, 219, 266, 312, 391, 976, 1953, 3125, 3906, 11719, 19531, 31250,
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 enum State {
     Attack,
     DecaySustain,
     Release,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Envelope {
     attack: usize,
     decay: usize,

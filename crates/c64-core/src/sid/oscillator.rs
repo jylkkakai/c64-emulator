@@ -1,5 +1,6 @@
 //! A voice's oscillator and waveform selector.
 
+use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
 const TEST: u8 = 0x08;
@@ -88,7 +89,7 @@ impl Pull {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Oscillator {
     pub(super) frequency: u16,
     pub(super) pulse_width: u16,

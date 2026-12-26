@@ -9,6 +9,7 @@ use crate::cpu::{Cpu, Pins};
 use crate::machine::CLOCK_HZ;
 pub use disk::Disk;
 use disk::{HALF_TRACKS, SYNC_BITS};
+use serde::{Deserialize, Serialize};
 use via::Via;
 
 pub const ROM_SIZE: usize = 0x4000;
@@ -22,14 +23,14 @@ const NO_DISK_BITS: usize = 50_000;
 const CHANGE_TIME: u32 = DRIVE_HZ / 2;
 
 /// The serial bus. Any device can pull a line low; true means that one does.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct SerialLines {
     pub atn: bool,
     pub clock: bool,
     pub data: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Drive {
     cpu: Cpu,
     board: Board,
@@ -40,9 +41,11 @@ pub struct Drive {
 }
 
 /// Everything except the CPU.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Board {
+    #[serde(with = "crate::state::bytes")]
     ram: Box<[u8; 0x800]>,
+    #[serde(skip, default = "blank_rom")]
     rom: Box<[u8; ROM_SIZE]>,
     /// Serial bus.
     via_1: Via,
@@ -50,6 +53,7 @@ struct Board {
     via_2: Via,
     lines: SerialLines,
 
+    #[serde(skip)]
     disk: Option<Disk>,
     change_delay: u32,
     half_track: usize,
@@ -64,6 +68,10 @@ struct Board {
     byte_ready: bool,
     /// The last value on the data bus, which stays there when nothing drives it.
     bus: u8,
+}
+
+fn blank_rom() -> Box<[u8; ROM_SIZE]> {
+    Box::new([0; ROM_SIZE])
 }
 
 impl Drive {
@@ -98,6 +106,16 @@ impl Drive {
         self.cpu.reset();
         self.board.via_1.reset();
         self.board.via_2.reset();
+    }
+
+    /// Takes the parts that a saved state leaves out from the drive it replaces.
+    pub(crate) fn take_media(&mut self, old: &mut Drive) {
+        std::mem::swap(&mut self.board.rom, &mut old.board.rom);
+        self.board.disk = old.board.disk.take();
+    }
+
+    pub(crate) fn rom(&self) -> &[u8] {
+        &*self.board.rom
     }
 
     /// Changes the disk. Returns the one that was in the drive.

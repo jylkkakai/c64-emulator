@@ -37,6 +37,8 @@ C64 options, carried out in the order given:
   --text             print the text screen
   --dump FROM-TO     print RAM, hex and inclusive
   --screenshot FILE  save the picture as a PNG
+  --save-state FILE  save the machine's state
+  --load-state FILE  continue from a saved state
   --wav FILE         record the sound from here to the end";
 
 const SAMPLE_RATE: u32 = 48_000;
@@ -169,7 +171,7 @@ fn run_c64(args: Vec<String>, out: &mut impl Write) -> Result<(), String> {
         let value = match arg.as_str() {
             "--text" | "--new-cia" | "--freeze" => String::new(),
             "--cartridge" | "--disk" | "--wav" | "--roms" | "--dump" | "--joystick" | "--load"
-            | "--frames" | "--type" | "--screenshot" => {
+            | "--frames" | "--type" | "--screenshot" | "--save-state" | "--load-state" => {
                 args.next().ok_or(format!("{arg} needs a value"))?
             }
             _ => return Err(format!("unknown option '{arg}'\n{USAGE}")),
@@ -214,6 +216,13 @@ fn run_c64(args: Vec<String>, out: &mut impl Write) -> Result<(), String> {
                 let disk = Disk::from_image(&data).map_err(|e| format!("{value}: {e}"))?;
                 let drive = c64.memory.drive.as_mut().ok_or("no drive ROM")?;
                 drive.insert(Some(disk));
+            }
+            "--save-state" => {
+                std::fs::write(&value, c64.save_state("")).map_err(|e| format!("{value}: {e}"))?;
+            }
+            "--load-state" => {
+                let data = std::fs::read(&value).map_err(|e| format!("{value}: {e}"))?;
+                c64.load_state(&data).map_err(|e| format!("{value}: {e}"))?;
             }
             "--freeze" => {
                 let cartridge = c64.memory.cartridge.as_mut();

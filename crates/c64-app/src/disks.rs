@@ -1,4 +1,4 @@
-//! The disks given on the command line. One is in the drive; Page Down puts in the next one.
+//! The disks to play with. One is in the drive; Page Down puts in the next one.
 
 use c64_core::drive::{Disk, Drive};
 use std::path::{Path, PathBuf};
@@ -30,16 +30,30 @@ impl Disks {
         Ok(Some(disk))
     }
 
-    /// Changes to the next disk, if there is more than one.
-    pub fn next(&mut self, drive: &mut Drive) -> Result<(), String> {
+    /// Changes to the next disk, if there is more than one. Returns whether it did.
+    pub fn next(&mut self, drive: &mut Drive) -> Result<bool, String> {
         if self.files.len() < 2 {
-            return Ok(());
+            return Ok(false);
         }
         self.save(drive)?;
         let next = (self.current + 1) % self.files.len();
         drive.insert(self.load_file(next)?);
         self.current = next;
-        Ok(())
+        Ok(true)
+    }
+
+    /// Puts in the disk with this name without the drive noticing, for a state that was saved
+    /// with it. Returns whether it is one of ours.
+    pub fn change_to(&mut self, name: &str, drive: &mut Drive) -> Result<bool, String> {
+        let Some(index) = self.files.iter().position(|file| file_name(file) == name) else {
+            return Ok(false);
+        };
+        self.save(drive)?;
+        if let (Some(old), Some(new)) = (drive.disk(), self.load_file(index)?) {
+            *old = new;
+            self.current = index;
+        }
+        Ok(true)
     }
 
     /// Writes the disk back to its file if the program changed it.
@@ -57,12 +71,19 @@ impl Disks {
         Ok(())
     }
 
-    pub fn title(&self) -> String {
-        match self.files.get(self.current).and_then(|f| f.file_name()) {
-            Some(name) => format!(" - {}", name.to_string_lossy()),
-            None => String::new(),
-        }
+    /// The current disk's file name, or nothing.
+    pub fn name(&self) -> String {
+        self.files
+            .get(self.current)
+            .map_or(String::new(), |file| file_name(file))
     }
+}
+
+fn file_name(file: &Path) -> String {
+    file.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// Replaces a file in one step, so that a failure can't leave half a file.

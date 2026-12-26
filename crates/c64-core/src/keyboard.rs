@@ -1,5 +1,7 @@
 //! The 8x8 keyboard matrix and the joysticks, which share its lines. CIA 1 port A connects to the columns and port B to the rows.
 
+use serde::{Deserialize, Serialize};
+
 /// The C64's keys. The value is the matrix position: column times 8, plus row.
 #[rustfmt::skip]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -52,7 +54,7 @@ impl Key {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Keyboard {
     /// One bit per row for each column, set while the key is held.
     pressed: [u8; 8],

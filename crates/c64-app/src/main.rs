@@ -4,16 +4,19 @@ mod audio;
 mod disks;
 mod joystick;
 mod keys;
+mod message;
+mod native;
+mod session;
 
 use audio::Audio;
-use c64_core::cartridge::Cartridge;
-use c64_core::cia::CiaModel;
-use c64_core::machine::{C64, CLOCK_HZ, CYCLES_PER_LINE, LINES};
+use c64_core::machine::{CLOCK_HZ, CYCLES_PER_LINE, LINES};
 use c64_core::video::{FRAME_HEIGHT, FRAME_WIDTH, PALETTE};
-use disks::Disks;
 use joystick::Joystick;
+use message::Message;
 use minifb::{Key, KeyRepeat, ScaleMode, Window, WindowOptions};
-use std::path::{Path, PathBuf};
+use native::Native;
+use session::{RomSet, Session};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -23,56 +26,23 @@ const USAGE: &str =
 fn run() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let mut folder = c64_files::default_rom_folder();
-    let mut program: Option<PathBuf> = None;
-    let mut cartridge_file: Option<PathBuf> = None;
-    let mut disks = Vec::new();
+    let mut files = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--roms" => folder = PathBuf::from(args.next().ok_or(USAGE)?),
             option if option.starts_with('-') => return Err(USAGE.into()),
-            file if is_disk(file) => disks.push(PathBuf::from(file)),
-            file if file.to_lowercase().ends_with(".crt") && cartridge_file.is_none() => {
-                cartridge_file = Some(PathBuf::from(file));
-            }
-            file if program.is_none() => program = Some(PathBuf::from(file)),
-            _ => return Err(USAGE.into()),
+            file => files.push(PathBuf::from(file)),
         }
     }
-    let cartridge = match &cartridge_file {
-        Some(file) => Some(load_cartridge(file)?),
-        None => None,
+    let roms = RomSet {
+        roms: c64_files::load_roms(&folder)?,
+        drive: c64_files::load_drive_rom(&folder)?,
     };
-    let mut c64 = C64::new(c64_files::load_roms(&folder)?, cartridge, CiaModel::Mos6526);
-    if let Some(rom) = c64_files::load_drive_rom(&folder)? {
-        c64.connect_drive(rom);
-    } else if !disks.is_empty() {
-        return Err(format!(
-            "Disks need the drive's ROM, dos1541.bin, in {}",
-            folder.display()
-        ));
-    }
-    let mut disks = Disks::new(disks);
-    let disk = disks.load()?;
-    if let Some(file) = program {
-        if let (Some(drive), Some(disk)) = (&mut c64.memory.drive, disk) {
-            drive.insert(Some(disk));
-        }
-        let name = file.display();
-        let prg = std::fs::read(&file).map_err(|e| format!("{name}: {e}"))?;
-        c64.start_prg(&prg).map_err(|e| format!("{name}: {e}"))?;
-    } else if let Some(disk) = disk {
-        // A cartridge may have its own menu or game, so it is left to the user what to load.
-        match &mut c64.memory.drive {
-            Some(drive) if cartridge_file.is_some() => {
-                drive.insert(Some(disk));
-            }
-            _ => c64.start_disk(disk)?,
-        }
-    }
+    let mut session = Session::start(&roms, &files)?;
 
     let mut audio = match Audio::new() {
         Ok(audio) => {
-            c64.memory.sid.set_sample_rate(audio.sample_rate());
+            session.c64.memory.sid.set_sample_rate(audio.sample_rate());
             Some(audio)
         }
         Err(e) => {
@@ -94,6 +64,8 @@ fn run() -> Result<(), String> {
     let mut window = Window::new("C64", FRAME_WIDTH * 2, FRAME_HEIGHT * 2, options)
         .map_err(|e| e.to_string())?;
     window.set_target_fps(0);
+    let mut native = Native::new(&window);
+    let mut message = Message::default();
 
     let frame_time =
         Duration::from_secs_f64(CYCLES_PER_LINE as f64 * LINES as f64 / CLOCK_HZ as f64);
@@ -101,6 +73,41 @@ fn run() -> Result<(), String> {
     let mut pixels = vec![0; FRAME_WIDTH * FRAME_HEIGHT];
     let mut title = String::new();
     while window.is_open() {
+        let mut results = Vec::new();
+        let mut fullscreen = None;
+        if let Some(drop) = native.dropped() {
+            results.push(if drop.shift {
+                session.insert_disks(&drop.files)
+            } else {
+                restart(&mut session, &roms, &drop.files, audio.as_ref())
+            });
+        }
+        let pressed = |key| window.is_key_pressed(key, KeyRepeat::No);
+        let alt = native.alt(&window);
+        if alt {
+            if pressed(Key::S) {
+                results.push(session.save_state());
+            }
+            if pressed(Key::L) {
+                results.push(session.load_state());
+            }
+            if pressed(Key::Enter) {
+                fullscreen = Some(native.toggle_fullscreen());
+            }
+        }
+        if pressed(Key::PageDown) {
+            results.extend(session.next_disk().transpose());
+        }
+        if let Some(fullscreen) = fullscreen {
+            window.set_cursor_visibility(!fullscreen);
+        }
+        for result in results {
+            message.show(result.unwrap_or_else(|error| {
+                eprintln!("{error}");
+                error
+            }));
+        }
+        let c64 = &mut session.c64;
         if window.is_key_pressed(Key::F12, KeyRepeat::No) {
             c64.reset();
         }
@@ -110,23 +117,7 @@ fn run() -> Result<(), String> {
             cartridge.freeze();
         }
         joystick.change_settings(&window);
-        let mut light = "";
-        if let Some(drive) = &mut c64.memory.drive {
-            if window.is_key_pressed(Key::PageDown, KeyRepeat::No)
-                && let Err(message) = disks.next(drive)
-            {
-                eprintln!("{message}");
-            }
-            if drive.light() {
-                light = " [disk]";
-            }
-        }
-        let new_title = format!("{}{}{light}", joystick.title(), disks.title());
-        if new_title != title {
-            title = new_title;
-            window.set_title(&title);
-        }
-        keys::update(&window, &mut c64.memory, joystick.use_arrows);
+        keys::update(&window, &mut c64.memory, joystick.use_arrows, alt);
         c64.memory
             .keyboard
             .set_joystick(joystick.port, joystick.switches(&window));
@@ -143,6 +134,12 @@ fn run() -> Result<(), String> {
         for (pixel, &color) in pixels.iter_mut().zip(c64.frame()) {
             *pixel = PALETTE[color as usize];
         }
+        message.draw(&mut pixels, &roms.roms.character);
+        let new_title = format!("{}{}", joystick.title(), session.title());
+        if new_title != title {
+            title = new_title;
+            window.set_title(&title);
+        }
         window
             .update_with_buffer(&pixels, FRAME_WIDTH, FRAME_HEIGHT)
             .map_err(|e| e.to_string())?;
@@ -156,31 +153,25 @@ fn run() -> Result<(), String> {
             next_frame = now;
         }
     }
-    let disk_saved = match &mut c64.memory.drive {
-        Some(drive) => disks.save(drive),
-        None => Ok(()),
-    };
-    if let (Some(file), Some(cartridge)) = (&cartridge_file, &c64.memory.cartridge)
-        && cartridge.changed()
-    {
-        cartridge
-            .to_crt()
-            .and_then(|data| disks::replace(file, &data).map_err(|e| e.to_string()))
-            .map_err(|e| format!("Changes to {} are not saved: {e}", file.display()))?;
+    session.save_media()
+}
+
+/// Starts over with other files. If that fails, the old machine runs on.
+fn restart(
+    session: &mut Session,
+    roms: &RomSet,
+    files: &[PathBuf],
+    audio: Option<&Audio>,
+) -> Result<String, String> {
+    // The same file may be used again, so changes must be saved first.
+    session.save_media()?;
+    *session = Session::start(roms, files)?;
+    if let Some(audio) = audio {
+        session.c64.memory.sid.set_sample_rate(audio.sample_rate());
     }
-    disk_saved
-}
-
-fn load_cartridge(file: &Path) -> Result<Cartridge, String> {
-    std::fs::read(file)
-        .map_err(|e| e.to_string())
-        .and_then(|data| Cartridge::from_crt(&data))
-        .map_err(|e| format!("{}: {e}", file.display()))
-}
-
-fn is_disk(file: &str) -> bool {
-    let file = file.to_lowercase();
-    file.ends_with(".d64") || file.ends_with(".g64")
+    let names: Vec<_> = files.iter().filter_map(|file| file.file_name()).collect();
+    let names: Vec<_> = names.iter().map(|name| name.to_string_lossy()).collect();
+    Ok(names.join(", "))
 }
 
 fn main() -> ExitCode {

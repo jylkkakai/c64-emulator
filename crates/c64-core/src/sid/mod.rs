@@ -11,16 +11,18 @@ use envelope::Envelope;
 use mixer::Mixer;
 use oscillator::Oscillator;
 use resampler::Resampler;
+use serde::{Deserialize, Serialize};
 
 /// Cycles until the last value on the chip's data bus has leaked away.
 const BUS_DECAY: u32 = 0x1D00;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Sid {
     oscillators: [Oscillator; 3],
     envelopes: [Envelope; 3],
     mixer: Mixer,
     /// Without one, the analogue half is skipped to save time.
+    #[serde(skip)]
     resampler: Option<Resampler>,
     /// Reading a write-only register returns the last value transferred.
     bus: u8,
@@ -46,6 +48,11 @@ impl Sid {
             resampler,
             ..Sid::new()
         };
+    }
+
+    /// Keeps the sound output of the chip it replaces.
+    pub(crate) fn take_output(&mut self, old: &mut Sid) {
+        self.resampler = old.resampler.take();
     }
 
     /// Starts making sound, or changes the sample rate slightly while keeping what was made.

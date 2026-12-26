@@ -62,6 +62,14 @@ from them yourself. These types work:
 - Tools: Action Replay, Nordic Power and Atomic Power, Final Cartridge III, Epyx FastLoad,
   Simons' BASIC
 
+You can also drop files on the window. The emulator then starts over with those files. Hold Shift
+while dropping disks to only put them in the drive, for a game that is already running.
+
+Alt+S saves the machine's state, and Alt+L goes back to it, also after closing the emulator. The
+state is kept next to the game, as `game.d64.state` for example, and each save replaces the last.
+It holds no ROMs, cartridge or disk contents, so start the emulator with the same files before
+loading it. What a game saved on its disk stays there when you load an older state.
+
 The keyboard is mapped by position, so SHIFT+2 types a quote, as on the C64. Special keys:
 
 | PC | C64 |
@@ -77,6 +85,8 @@ The keyboard is mapped by position, so SHIFT+2 types a quote, as on the C64. Spe
 | End | Freeze button of an Action Replay or similar cartridge |
 | F11 | Sound off or on |
 | F12 | Reset the machine |
+| Alt+S, Alt+L | Save or load the machine's state (left Alt) |
+| Alt+Enter | Fullscreen on or off (left Alt) |
 
 The numeric keypad is a joystick, with 0, 5 or right Ctrl as the fire button. The window title
 shows its settings:

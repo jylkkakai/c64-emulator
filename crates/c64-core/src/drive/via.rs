@@ -1,5 +1,7 @@
 //! The 6522 VIA: two ports, two timers and a shift register. The 1541 has two of them.
 
+use serde::{Deserialize, Serialize};
+
 // Bits of the interrupt registers.
 const CA2: u8 = 0x01;
 const CA1: u8 = 0x02;
@@ -15,7 +17,7 @@ const COUNT_PULSES: u8 = 0x20;
 const TIMER_1_REPEATS: u8 = 0x40;
 const TIMER_1_ON_PB7: u8 = 0x80;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Via {
     port_a: u8,
     port_b: u8,

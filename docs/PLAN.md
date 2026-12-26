@@ -125,3 +125,10 @@ all of them pass.
   follow the descriptions in the VICE manual. They are tested with made-up ROMs, not with real
   ones.
 - An EasyFlash erases and programs its flash memory at once, while a real one takes time.
+
+## Known app gaps
+
+- Fullscreen and dropping files work only on Windows.
+- A new version of the emulator refuses saved states if the machine's internals changed.
+- A state doesn't include the disk. If a program writes to a disk after an older state was loaded,
+  the drive may use its outdated notes about which blocks are free.

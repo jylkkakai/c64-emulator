@@ -4,6 +4,7 @@
 //! Signals are in volts from the operating point of the chip's amplifiers.
 
 use crate::machine::CLOCK_HZ;
+use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
 
 /// Cutoff frequency in Hz for some values of the 11-bit register. The jump at 1024 is real: the
@@ -73,7 +74,7 @@ const WAVE_ZERO: f32 = 0x380 as f32 / 4095.0;
 /// Loudest signal, for scaling to -1..1.
 const FULL_SCALE: f32 = 3.0 * VOICE_SWING;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Mixer {
     cutoff: u16,
     /// Cutoff as a step size per cycle for small signals, and the volts between the transistor's
@@ -93,8 +94,18 @@ pub(super) struct Mixer {
     output_low: f32,
     output_high: f32,
 
+    #[serde(skip, default = "wave_levels")]
     wave_levels: Vec<f32>,
+    #[serde(skip, default = "envelope_levels")]
     envelope_levels: Vec<f32>,
+}
+
+fn wave_levels() -> Vec<f32> {
+    converter_levels(12)
+}
+
+fn envelope_levels() -> Vec<f32> {
+    converter_levels(8)
 }
 
 impl Mixer {
@@ -112,8 +123,8 @@ impl Mixer {
             low: 0.0,
             output_low: 0.0,
             output_high: 0.0,
-            wave_levels: converter_levels(12),
-            envelope_levels: converter_levels(8),
+            wave_levels: wave_levels(),
+            envelope_levels: envelope_levels(),
         };
         mixer.update_step();
         mixer.write_resonance(0);

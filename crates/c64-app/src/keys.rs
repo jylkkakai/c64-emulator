@@ -46,11 +46,16 @@ const SHIFTED: &[(Key, C64Key)] = &[
 ];
 
 /// Passes on the keys that are down. The arrow keys can be left out, for use as a joystick.
-pub fn update(window: &Window, memory: &mut Memory, skip_arrows: bool) {
+pub fn update(window: &Window, memory: &mut Memory, skip_arrows: bool, alt: bool) {
     let is_down = |key| {
         window.is_key_down(key) && !(skip_arrows && ARROWS.iter().any(|&(arrow, _)| arrow == key))
     };
     memory.keyboard.release_all();
+    memory.restore_key = false;
+    // Together with Alt, keys are for the emulator.
+    if alt {
+        return;
+    }
     for &(key, c64_key) in KEYS {
         if is_down(key) {
             memory.keyboard.set_key(c64_key, true);

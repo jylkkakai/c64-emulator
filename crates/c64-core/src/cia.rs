@@ -4,6 +4,8 @@
 //! that take several cycles to act travel through `delay`, moving one bit per cycle, and
 //! `feed` holds the bits that enter it on every cycle.
 
+use serde::{Deserialize, Serialize};
+
 const COUNT_A: [u32; 4] = [1 << 0, 1 << 1, 1 << 2, 1 << 3];
 const COUNT_B: [u32; 4] = [1 << 4, 1 << 5, 1 << 6, 1 << 7];
 const LOAD_A: [u32; 3] = [1 << 8, 1 << 9, 1 << 20];
@@ -27,7 +29,7 @@ pub const ICR_ALARM: u8 = 0x04;
 pub const ICR_SERIAL: u8 = 0x08;
 pub const ICR_FLAG: u8 = 0x10;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub enum CiaModel {
     /// The original chip, which raises interrupts one cycle late.
     #[default]
@@ -36,7 +38,7 @@ pub enum CiaModel {
     Mos6526A,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 struct Timer {
     counter: u16,
     latch: u16,
@@ -63,7 +65,7 @@ impl Timer {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Cia {
     model: CiaModel,
     port_a: u8,
@@ -430,7 +432,7 @@ impl Cia {
 }
 
 /// The time-of-day clock. Times are BCD: tenths, seconds, minutes, hours (bit 7 is PM).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct Tod {
     time: [u8; 4],
     alarm: [u8; 4],

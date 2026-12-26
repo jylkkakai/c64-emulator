@@ -4,6 +4,7 @@
 mod flash;
 
 use flash::Flash;
+use serde::{Deserialize, Serialize};
 
 const BANK: usize = 0x2000;
 /// Cycles until the Epyx FastLoad's capacitor is charged and turns the ROM off.
@@ -11,7 +12,7 @@ const EPYX_CYCLES: u16 = 512;
 
 type Bank = Box<[u8; BANK]>;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 enum Kind {
     /// ROM without bank switching.
     Generic,
@@ -70,15 +71,18 @@ pub(crate) enum IoPage {
     Two,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Cartridge {
     kind: Kind,
     name: String,
     /// ROM for $8000 (ROML), and for $A000 or $E000 (ROMH).
+    #[serde(skip)]
     low: Vec<Bank>,
+    #[serde(skip)]
     high: Vec<Bank>,
     ram: Vec<u8>,
     /// The EasyFlash's two chips, instead of `low` and `high`.
+    #[serde(skip)]
     flash: Option<[Flash; 2]>,
 
     /// The lines after a reset.
@@ -212,6 +216,23 @@ impl Cartridge {
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Takes the ROM or flash memory, which a saved state leaves out, from the same cartridge.
+    pub(crate) fn take_rom(&mut self, old: &mut Cartridge) {
+        self.low = std::mem::take(&mut old.low);
+        self.high = std::mem::take(&mut old.high);
+        self.flash = old.flash.take();
+    }
+
+    /// Feeds what tells this cartridge from others to `add`. Flash memory can change, so it
+    /// doesn't count.
+    pub(crate) fn identify(&self, mut add: impl FnMut(&[u8])) {
+        add(&self.kind.number().to_le_bytes());
+        add(self.name.as_bytes());
+        for bank in self.low.iter().chain(&self.high) {
+            add(&**bank);
+        }
     }
 
     pub(crate) fn reset(&mut self) {
@@ -470,6 +491,12 @@ impl Cartridge {
         self.flash
             .as_ref()
             .is_some_and(|chips| chips.iter().any(|chip| chip.changed))
+    }
+
+    pub fn mark_saved(&mut self) {
+        if let Some(chips) = &mut self.flash {
+            chips.iter_mut().for_each(|chip| chip.changed = false);
+        }
     }
 
     /// A `.crt` file with the current contents of an EasyFlash.

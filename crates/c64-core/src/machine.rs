@@ -7,6 +7,7 @@ use crate::cpu::{Cpu, Pins};
 use crate::drive::{Disk, Drive, ROM_SIZE};
 use crate::keyboard::Key;
 use crate::memory::{Memory, Roms};
+use serde::{Deserialize, Serialize};
 
 // PAL timing.
 pub const CLOCK_HZ: u32 = 985_248;
@@ -18,6 +19,7 @@ pub(crate) const TOD_PERIOD: u32 = CLOCK_HZ / 50;
 /// Where BASIC programs are loaded.
 const BASIC_START: u16 = 0x0801;
 
+#[derive(Serialize, Deserialize)]
 pub struct C64 {
     pub cpu: Cpu,
     pub memory: Memory,

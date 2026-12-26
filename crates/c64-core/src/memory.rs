@@ -8,6 +8,7 @@ use crate::keyboard::Keyboard;
 use crate::machine::TOD_PERIOD;
 use crate::sid::Sid;
 use crate::vic::{Vic, VicBus};
+use serde::{Deserialize, Serialize};
 
 pub const LORAM: u8 = 0x01;
 pub const HIRAM: u8 = 0x02;
@@ -19,6 +20,16 @@ pub struct Roms {
     pub basic: Box<[u8; 0x2000]>,
     pub kernal: Box<[u8; 0x2000]>,
     pub character: Box<[u8; 0x1000]>,
+}
+
+impl Roms {
+    fn blank() -> Self {
+        Roms {
+            basic: Box::new([0; 0x2000]),
+            kernal: Box::new([0; 0x2000]),
+            character: Box::new([0; 0x1000]),
+        }
+    }
 }
 
 /// What the PLA selects for an address.
@@ -66,7 +77,7 @@ pub fn decode(addr: u16, port: u8, exrom: bool, game: bool) -> Area {
 }
 
 /// The 6510's I/O port at addresses 0 and 1.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct CpuPort {
     ddr: u8,
     data: u8,
@@ -122,7 +133,9 @@ impl CpuPort {
 }
 
 /// Everything the CPU can reach.
+#[derive(Serialize, Deserialize)]
 pub struct Memory {
+    #[serde(with = "crate::state::bytes")]
     pub ram: Box<[u8; 0x10000]>,
     pub keyboard: Keyboard,
     /// The RESTORE key, which is wired to the NMI line instead of the matrix.
@@ -137,7 +150,9 @@ pub struct Memory {
     pub cartridge: Option<Cartridge>,
     /// Writes by the CPU without a read in between. Only interrupts make three.
     writes_in_a_row: u8,
-    roms: Roms,
+    #[serde(skip, default = "Roms::blank")]
+    pub(crate) roms: Roms,
+    #[serde(with = "crate::state::bytes")]
     color_ram: Box<[u8; 0x400]>,
     port: CpuPort,
     /// Last value written to $D7FF. Nothing is there on a real C64, but the VICE test programs

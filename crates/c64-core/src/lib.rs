@@ -10,5 +10,6 @@ pub mod keyboard;
 pub mod machine;
 pub mod memory;
 pub mod sid;
+pub mod state;
 mod vic;
 pub mod video;

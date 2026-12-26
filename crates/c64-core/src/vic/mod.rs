@@ -11,6 +11,7 @@ mod tests;
 use crate::machine::{CYCLES_PER_LINE, LINES};
 use crate::video::{FRAME_HEIGHT, FRAME_WIDTH};
 use draw::Pixels;
+use serde::{Deserialize, Serialize};
 
 const FIRST_BADLINE: u16 = 0x30;
 const LAST_BADLINE: u16 = 0xF7;
@@ -73,7 +74,7 @@ impl VicBus<'_> {
 }
 
 /// Memory access state of one sprite.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 struct Sprite {
     /// Data is being read for this sprite.
     dma: bool,
@@ -92,8 +93,9 @@ impl Sprite {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Vic {
+    #[serde(with = "crate::state::bytes")]
     registers: [u8; 0x40],
     raster: u16,
     /// 1-63.
@@ -117,7 +119,9 @@ pub(crate) struct Vic {
     vc: u16,
     vc_base: u16,
     rc: u8,
+    #[serde(with = "crate::state::bytes")]
     chars: [u8; 40],
+    #[serde(with = "crate::state::bytes")]
     colors: [u8; 40],
     pattern: u8,
     /// Control register 1 as it was one cycle earlier.

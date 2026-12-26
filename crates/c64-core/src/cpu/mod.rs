@@ -9,6 +9,7 @@ mod decode;
 
 use crate::bus::Bus;
 use decode::{Access, Mode, OPCODES, Op};
+use serde::{Deserialize, Serialize};
 
 pub const FLAG_C: u8 = 0x01;
 pub const FLAG_Z: u8 = 0x02;
@@ -46,7 +47,7 @@ impl Default for Pins {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Registers {
     pub pc: u16,
     pub a: u8,
@@ -57,7 +58,7 @@ pub struct Registers {
     pub p: u8,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 enum Stage {
     /// Fetching an opcode.
     Fetch,
@@ -68,14 +69,14 @@ enum Stage {
 }
 
 /// Why the BRK sequence is running.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 enum Sequence {
     Software,
     Interrupt,
     Reset,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Cpu {
     regs: Registers,
     op: Op,

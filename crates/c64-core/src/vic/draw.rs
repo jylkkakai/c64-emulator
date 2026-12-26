@@ -6,6 +6,7 @@ use super::{
     Vic,
 };
 use crate::video::{FRAME_HEIGHT, FRAME_WIDTH};
+use serde::{Deserialize, Serialize};
 
 /// First raster line and cycle inside the visible frame.
 const FRAME_TOP: u16 = 16;
@@ -25,14 +26,14 @@ pub(super) fn beam_x(cycle: u8) -> u16 {
 }
 
 /// Eight pixels with the character code and colour that belong to them.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 struct Cell {
     pattern: u8,
     char: u8,
     color: u8,
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 struct SpriteShifter {
     /// Coordinate as latched by the pipeline.
     x: u16,
@@ -43,7 +44,7 @@ struct SpriteShifter {
     color_phase: bool,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct Pixels {
     /// Cells on their way to the shift register, and the one inside it.
     waiting: [Cell; 2],
