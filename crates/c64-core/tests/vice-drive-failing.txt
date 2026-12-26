@@ -1,2 +1,1 @@
 # Programs from vice-drive.txt that don't pass yet. docs/PLAN.md says what is missing.
-inertia/drive-emu-check.prg with drive-emu-check.d64

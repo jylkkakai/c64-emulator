@@ -115,12 +115,13 @@ the 8580, of which 63 pass.
 
 ## Known disk drive gaps
 
-45 of the 46 VICE programs in `crates/c64-core/tests/vice-drive.txt` pass. VICE's long-running
+All 46 VICE programs in `crates/c64-core/tests/vice-drive.txt` pass. VICE's long-running
 `1541-testsuite` and the tests that need `.p64` images are not in the list. These loaders were also
 tried by hand: Krill's loader (r194 test disk), and Covert Bitops' loader examples and game
 framework.
 
-- `drive-emu-check`: the head moves at once, while a real one takes time to settle.
+- The head moves half a track in one jump, 2 ms after the signal for it, and can read at once. A real one
+  moves gradually and swings a little when it stops. The 2 ms are an estimate.
 - Copy protections that depend on weak bits, or on exact speed changes within a track, won't work.
 - Writing uses the track's length in the file, whatever speed the drive is set to. Programs that write
   a track at an unusual speed won't get it back right.

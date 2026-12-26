@@ -20,6 +20,9 @@ const NO_DISK_BITS: usize = 50_000;
 /// While a disk is being changed, nothing can be read and the light barrier of the write
 /// protection notch is covered. The drive notices new disks by that.
 const CHANGE_TIME: u32 = DRIVE_HZ / 2;
+/// How long the stepper motor needs to move the head by half a track. An estimate: programs wait
+/// for 4 ms or longer, and steps of half a millisecond don't move a real head.
+const STEP_TIME: u32 = DRIVE_HZ / 500;
 
 /// The serial bus. Any device can pull a line low; true means that one does.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -70,7 +73,9 @@ struct Board {
     disk: Option<Disk>,
     change_delay: u32,
     half_track: usize,
+    /// The signals for the stepper motor, and how long they have been the same.
     stepper: u8,
+    stepper_time: u32,
     /// Head position in bits, and progress towards the next bit.
     position: usize,
     progress: u32,
@@ -103,6 +108,7 @@ impl Drive {
                 // The head is usually left over the directory.
                 half_track: 34,
                 stepper: 0,
+                stepper_time: 0,
                 position: 0,
                 progress: 0,
                 shift: 0,
@@ -198,23 +204,16 @@ impl Board {
             self.via_2.set_ca1(true, self.byte);
         }
         let port = self.via_2.output_b();
-        // The stepper motor follows its coils to the neighbouring half track.
-        let old = self.half_track;
-        match (port & 3).wrapping_sub(self.stepper) & 3 {
-            1 => self.half_track = (self.half_track + 1).min(HALF_TRACKS - 1),
-            3 => self.half_track = self.half_track.saturating_sub(1),
-            _ => {}
+        // The stepper motor only has power while the disk turns.
+        if self.stepper != port & 7 {
+            self.stepper = port & 7;
+            self.stepper_time = 0;
+        } else if port & 4 != 0 && self.stepper_time < STEP_TIME {
+            self.stepper_time += 1;
+            if self.stepper_time == STEP_TIME {
+                self.move_head(port as usize & 3);
+            }
         }
-        if self.half_track != old {
-            // The disk keeps its angle, but tracks differ in length.
-            let length = |track| {
-                self.disk
-                    .as_ref()
-                    .map_or(NO_DISK_BITS, |disk| disk.length(track))
-            };
-            self.position = self.position * length(self.half_track) / length(old);
-        }
-        self.stepper = port & 3;
         if port & 0x04 == 0 {
             return false;
         }
@@ -263,6 +262,25 @@ impl Board {
             self.via_2.set_ca1(false, self.byte);
         }
         self.via_2.ca2()
+    }
+
+    /// One of the stepper motor's four coils pulls the head to the nearest half track that belongs
+    /// to it.
+    fn move_head(&mut self, coil: usize) {
+        let old = self.half_track;
+        match coil.wrapping_sub(old) & 3 {
+            1 => self.half_track = (old + 1).min(HALF_TRACKS - 1),
+            3 => self.half_track = old.saturating_sub(1),
+            // It is there already, or is pulled equally from both sides.
+            _ => {}
+        }
+        // The disk keeps its angle, but tracks differ in length.
+        let length = |track| {
+            self.disk
+                .as_ref()
+                .map_or(NO_DISK_BITS, |disk| disk.length(track))
+        };
+        self.position = self.position * length(self.half_track) / length(old);
     }
 
     fn in_sync(&self) -> bool {
@@ -319,5 +337,40 @@ impl Bus for Board {
             0x1C00 => self.via_2.write(addr as u8, value),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MOTOR: u8 = 4;
+
+    /// Gives the stepper motor a signal for some time, and returns the head's half track.
+    fn step(drive: &mut Drive, port: u8, cycles: u32) -> usize {
+        drive.board.write(0x1C02, 0x6F);
+        drive.board.write(0x1C00, port);
+        (0..cycles).for_each(|_| {
+            drive.board.tick_disk();
+        });
+        drive.board.half_track
+    }
+
+    #[test]
+    fn the_head_needs_time_to_move() {
+        let mut drive = Drive::new(blank_rom(), 8, DRIVE_HZ);
+        assert_eq!(step(&mut drive, MOTOR | 2, 5000), 34);
+        assert_eq!(step(&mut drive, MOTOR | 3, 5000), 35);
+        assert_eq!(step(&mut drive, MOTOR, 5000), 36);
+        assert_eq!(step(&mut drive, MOTOR | 3, 5000), 35);
+        // Too fast: it is back where it was before it could move.
+        for coil in [2, 1, 0, 3] {
+            assert_eq!(step(&mut drive, MOTOR | coil, 500), 35);
+        }
+        assert_eq!(step(&mut drive, MOTOR | 3, 5000), 35);
+        // The opposite coil pulls from both sides, and without the motor nothing pulls.
+        assert_eq!(step(&mut drive, MOTOR | 1, 5000), 35);
+        assert_eq!(step(&mut drive, 2, 5000), 35);
+        assert_eq!(step(&mut drive, MOTOR | 2, 5000), 34);
     }
 }
