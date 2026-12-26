@@ -9,6 +9,7 @@ pub mod drive;
 pub mod keyboard;
 pub mod machine;
 pub mod memory;
+pub mod pots;
 pub mod sid;
 pub mod state;
 pub mod tape;

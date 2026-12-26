@@ -7,6 +7,7 @@ mod resampler;
 #[cfg(test)]
 mod tests;
 
+use crate::pots::DISCONNECTED;
 use envelope::Envelope;
 use mixer::Mixer;
 use oscillator::Oscillator;
@@ -44,6 +45,8 @@ pub struct Sid {
     /// Reading a write-only register returns the last value transferred.
     bus: u8,
     bus_decay: u32,
+    /// Last measurement of the paddle inputs.
+    pots: [u8; 2],
 }
 
 impl Sid {
@@ -57,6 +60,7 @@ impl Sid {
             resampler: None,
             bus: 0,
             bus_decay: 0,
+            pots: [DISCONNECTED; 2],
         }
     }
 
@@ -124,10 +128,15 @@ impl Sid {
         }
     }
 
+    /// The end of a measurement of the paddle inputs, which takes 512 cycles.
+    pub(crate) fn set_pots(&mut self, values: [u8; 2]) {
+        self.pots = values;
+    }
+
     pub(crate) fn read(&mut self, register: u8) -> u8 {
         self.bus = match register & 0x1F {
-            // Nothing is connected to the paddle inputs.
-            0x19 | 0x1A => 0xFF,
+            0x19 => self.pots[0],
+            0x1A => self.pots[1],
             0x1B => (self.oscillators[2].output() >> 4) as u8,
             0x1C => self.envelopes[2].visible(),
             _ => return self.bus,

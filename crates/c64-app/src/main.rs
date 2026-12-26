@@ -6,32 +6,38 @@ mod joystick;
 mod keys;
 mod message;
 mod native;
+mod pointer;
 mod session;
 
 use audio::Audio;
 use c64_core::machine::Chips;
+use c64_core::pots::Pots;
 use c64_core::video::{FRAME_WIDTH, PALETTE};
 use joystick::Joystick;
 use message::Message;
 use minifb::{Key, KeyRepeat, ScaleMode, Window, WindowOptions};
 use native::Native;
+use pointer::{Device, Pointer};
 use session::{Hardware, Session};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "Usage: c64 [--c64c] [--ntsc] [--roms FOLDER] [CARTRIDGE.crt] [FILE.prg | .t64 | .tap | .d64 | .g64 ...]";
+const USAGE: &str = "Usage: c64 [--c64c] [--ntsc] [--mouse | --paddles] [--roms FOLDER] [CARTRIDGE.crt] [FILE.prg | .t64 | .tap | .d64 | .g64 ...]";
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let mut chips = Chips::C64;
     let mut ntsc = false;
+    let mut device = Device::None;
     let mut folder = c64_files::default_rom_folder();
     let mut files = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--c64c" => chips = Chips::C64C,
             "--ntsc" => ntsc = true,
+            "--mouse" => device = Device::Mouse,
+            "--paddles" => device = Device::Paddles,
             "--roms" => folder = PathBuf::from(args.next().ok_or(USAGE)?),
             option if option.starts_with('-') => return Err(USAGE.into()),
             file => files.push(PathBuf::from(file)),
@@ -75,13 +81,15 @@ fn run() -> Result<(), String> {
     window.set_target_fps(0);
     let mut native = Native::new(&window);
     let mut message = Message::default();
+    let mut pointer = Pointer::new(device);
+    let mut fullscreen = false;
+    let mut cursor_visible = true;
 
     let mut next_frame = Instant::now();
     let mut pixels = Vec::new();
     let mut title = String::new();
     while window.is_open() {
         let mut results = Vec::new();
-        let mut fullscreen = None;
         if let Some(drop) = native.dropped() {
             results.push(if drop.shift {
                 session.insert(&drop.files)
@@ -115,14 +123,14 @@ fn run() -> Result<(), String> {
                 results.push(Ok(text.into()));
             }
             if pressed(Key::Enter) {
-                fullscreen = Some(native.toggle_fullscreen());
+                fullscreen = native.toggle_fullscreen();
+            }
+            if pressed(Key::M) {
+                results.push(Ok(pointer.next_device(&mut native, 3 - joystick.port)));
             }
         }
         if pressed(Key::PageDown) {
             results.extend(session.next().transpose());
-        }
-        if let Some(fullscreen) = fullscreen {
-            window.set_cursor_visibility(!fullscreen);
         }
         for result in results {
             message.show(result.unwrap_or_else(|error| {
@@ -144,7 +152,19 @@ fn run() -> Result<(), String> {
         c64.memory
             .keyboard
             .set_joystick(joystick.port, joystick.switches(&window));
-        c64.memory.keyboard.set_joystick(3 - joystick.port, 0);
+        // The mouse or paddles are in the other port.
+        let height = c64.chips().timing().frame_height;
+        let signals = pointer.update(&window, &mut native, height);
+        c64.memory
+            .keyboard
+            .set_joystick(3 - joystick.port, signals.switches);
+        c64.memory.pots = Pots::default();
+        c64.memory.pots.set(3 - joystick.port, signals.pots);
+        // Windows counts the calls, so make them only for changes.
+        if cursor_visible == (fullscreen || pointer.captured()) {
+            cursor_visible = !cursor_visible;
+            window.set_cursor_visibility(cursor_visible);
+        }
         muted ^= window.is_key_pressed(Key::F11, KeyRepeat::No);
         // A loaded state can come from a machine with another television standard.
         let timing = c64.chips().timing();
@@ -169,7 +189,12 @@ fn run() -> Result<(), String> {
         pixels.extend(c64.frame().iter().map(|&color| PALETTE[color as usize]));
         message.draw(&mut pixels, &hardware.roms.character);
         let speed = if fast { " [full speed]" } else { "" };
-        let new_title = format!("{}{}{speed}", joystick.title(), session.title());
+        let new_title = format!(
+            "{}{}{}{speed}",
+            joystick.title(),
+            pointer.title(3 - joystick.port),
+            session.title()
+        );
         if new_title != title {
             title = new_title;
             window.set_title(&title);

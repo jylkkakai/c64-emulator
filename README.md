@@ -110,6 +110,7 @@ The keyboard is mapped by position, so SHIFT+2 types a quote, as on the C64. Spe
 | F11 | Sound off or on |
 | F12 | Reset the machine |
 | Alt+S, Alt+L | Save or load the machine's state (left Alt) |
+| Alt+M | Plug in a mouse, paddles, or neither |
 | Alt+W | Full speed without sound, or back to normal |
 | Alt+P | Play or stop the tape |
 | Alt+R | Rewind the tape to its beginning |
@@ -123,6 +124,14 @@ shows its settings:
 |---|---|
 | F9 | Use the arrow keys as joystick too, or stop doing so |
 | F10 | Move the joystick to the other port; it starts in port 2 |
+
+The PC's mouse can be a Commodore 1351 mouse, for programs such as GEOS, or a pair of paddles. Press
+Alt+M to switch, or start with `--mouse` or `--paddles`; some programs only look for a mouse when they
+start. It is in the port that the joystick isn't in, so F10 swaps the two.
+
+Click in the window to use it. The PC's cursor then disappears, until you press Alt+M again or switch to
+another window with Alt+Tab. As paddles, moving left and right turns the first one, with the left button,
+and moving up and down turns the second, with the right button.
 
 ## ROMs
 

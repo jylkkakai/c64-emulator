@@ -6,6 +6,7 @@ use crate::cia::Cia;
 use crate::drive::{Drive, SerialLines};
 use crate::keyboard::Keyboard;
 use crate::machine::Chips;
+use crate::pots::Pots;
 use crate::sid::Sid;
 use crate::tape::Datasette;
 use crate::vic::{Vic, VicBus};
@@ -14,6 +15,9 @@ use serde::{Deserialize, Serialize};
 pub const LORAM: u8 = 0x01;
 pub const HIRAM: u8 = 0x02;
 pub const CHAREN: u8 = 0x04;
+
+/// How often the SID measures the paddle inputs.
+const POT_CYCLES: u64 = 512;
 
 /// System ROM images.
 #[derive(Clone)]
@@ -144,6 +148,7 @@ pub struct Memory {
     #[serde(with = "crate::state::bytes")]
     pub ram: Box<[u8; 0x10000]>,
     pub keyboard: Keyboard,
+    pub pots: Pots,
     /// The RESTORE key, which is wired to the NMI line instead of the matrix.
     pub restore_key: bool,
     pub cia1: Cia,
@@ -179,6 +184,7 @@ impl Memory {
         Memory {
             ram: Box::new([0; 0x10000]),
             keyboard: Keyboard::default(),
+            pots: Pots::default(),
             restore_key: false,
             cia1,
             cia2,
@@ -218,6 +224,10 @@ impl Memory {
         }
         self.cia1.tick();
         self.cia2.tick();
+        if self.cycle.is_multiple_of(POT_CYCLES) {
+            let port_a = self.port_lines().0;
+            self.sid.set_pots(self.pots.measure(port_a));
+        }
         self.sid.tick();
         let lines = self.serial_outputs();
         if let Some(drive) = &mut self.drive {
@@ -567,6 +577,27 @@ mod tests {
         assert_eq!(m.read(0xDC01), 0xFB);
         m.write(0xDC00, 0xFE);
         assert_eq!(m.read(0xDC01), 0xFF);
+    }
+
+    #[test]
+    fn paddles_are_measured_every_512_cycles() {
+        let mut m = memory(None);
+        let run = |m: &mut Memory, cycles| {
+            for _ in 0..cycles {
+                m.tick_chips(0);
+                m.cycle += 1;
+            }
+        };
+        m.pots.set(2, [10, 20]);
+        m.write(0xDC02, 0xC0);
+        m.write(0xDC00, 0x80);
+        run(&mut m, 1);
+        assert_eq!((m.read(0xD419), m.read(0xD41A)), (10, 20));
+        m.write(0xDC00, 0x40);
+        run(&mut m, 511);
+        assert_eq!(m.read(0xD419), 10);
+        run(&mut m, 1);
+        assert_eq!((m.read(0xD419), m.read(0xD41A)), (0xFF, 0xFF));
     }
 
     #[test]

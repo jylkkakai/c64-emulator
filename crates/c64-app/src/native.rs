@@ -1,5 +1,6 @@
-//! Window features that minifb doesn't have: fullscreen, dropping files, and the Alt key on
-//! Windows. The first two are only for Windows so far; elsewhere they do nothing.
+//! Window features that minifb doesn't have: fullscreen, dropping files, capturing the mouse, and
+//! the Alt key on Windows. The first three are only for Windows so far. Elsewhere the mouse works
+//! while it is over the window, and the others do nothing.
 
 use std::path::PathBuf;
 
@@ -20,9 +21,9 @@ mod windows {
     use std::ffi::OsString;
     use std::mem::{size_of, transmute, zeroed};
     use std::os::windows::ffi::OsStringExt;
-    use std::ptr::null_mut;
+    use std::ptr::{null, null_mut};
     use winapi::shared::minwindef::{LPARAM, LRESULT, UINT, WPARAM};
-    use winapi::shared::windef::HWND;
+    use winapi::shared::windef::{HWND, POINT, RECT};
     use winapi::um::shellapi::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
     use winapi::um::winuser::*;
 
@@ -40,6 +41,8 @@ mod windows {
         window: HWND,
         /// The window's style and place before it filled the screen.
         normal: Option<(isize, WINDOWPLACEMENT)>,
+        /// Where the captured mouse was last seen.
+        mouse: Option<POINT>,
     }
 
     impl Native {
@@ -56,6 +59,7 @@ mod windows {
             Native {
                 window,
                 normal: None,
+                mouse: None,
             }
         }
 
@@ -66,6 +70,75 @@ mod windows {
 
         pub fn dropped(&self) -> Option<Drop> {
             DROPPED.take()
+        }
+
+        /// Keeps the mouse inside the window, or lets it go.
+        pub fn capture_mouse(&mut self, capture: bool) {
+            self.mouse = None;
+            if !capture {
+                // SAFETY: no rectangle means the whole screen.
+                unsafe { ClipCursor(null()) };
+            }
+        }
+
+        /// How far the captured mouse has moved to the right and down since the last call, in
+        /// window pixels. None if another window is in front.
+        pub fn mouse_motion(&mut self, _: &Window) -> Option<[f32; 2]> {
+            let area = self.inside()?;
+            let center = POINT {
+                x: (area.left + area.right) / 2,
+                y: (area.top + area.bottom) / 2,
+            };
+            // SAFETY: these only read and write the given structures.
+            unsafe {
+                if GetForegroundWindow() != self.window {
+                    return None;
+                }
+                // Windows forgets this when the window changes.
+                ClipCursor(&area);
+                let now = cursor()?;
+                let last = self.mouse.unwrap_or(now);
+                self.mouse = Some(now);
+                // Go back before the edge stops it.
+                if (now.x - center.x).abs() > (area.right - area.left) / 4
+                    || (now.y - center.y).abs() > (area.bottom - area.top) / 4
+                {
+                    SetCursorPos(center.x, center.y);
+                    self.mouse = cursor();
+                }
+                Some([(now.x - last.x) as f32, (now.y - last.y) as f32])
+            }
+        }
+
+        /// Whether the mouse is over the picture.
+        pub fn mouse_is_inside(&self, _: &Window) -> bool {
+            match (self.inside(), cursor()) {
+                (Some(area), Some(mouse)) => {
+                    (area.left..area.right).contains(&mouse.x)
+                        && (area.top..area.bottom).contains(&mouse.y)
+                }
+                _ => false,
+            }
+        }
+
+        /// The place of the window's inside on the screen.
+        fn inside(&self) -> Option<RECT> {
+            // SAFETY: the window exists, and both functions fill in the structures.
+            unsafe {
+                let mut area: RECT = zeroed();
+                let mut corner: POINT = zeroed();
+                if GetClientRect(self.window, &mut area) == 0
+                    || ClientToScreen(self.window, &mut corner) == 0
+                    || area.right == 0
+                {
+                    return None;
+                }
+                area.left += corner.x;
+                area.right += corner.x;
+                area.top += corner.y;
+                area.bottom += corner.y;
+                Some(area)
+            }
         }
 
         /// Returns whether the window now fills the screen.
@@ -106,6 +179,14 @@ mod windows {
                 );
                 true
             }
+        }
+    }
+
+    fn cursor() -> Option<POINT> {
+        // SAFETY: it fills in the structure.
+        unsafe {
+            let mut position: POINT = zeroed();
+            (GetCursorPos(&mut position) != 0).then_some(position)
         }
     }
 
@@ -166,12 +247,14 @@ mod windows {
 }
 
 #[cfg(not(windows))]
-pub struct Native;
+pub struct Native {
+    mouse: Option<(f32, f32)>,
+}
 
 #[cfg(not(windows))]
 impl Native {
     pub fn new(_: &minifb::Window) -> Self {
-        Native
+        Native { mouse: None }
     }
 
     pub fn alt(&self, window: &minifb::Window) -> bool {
@@ -184,5 +267,28 @@ impl Native {
 
     pub fn toggle_fullscreen(&mut self) -> bool {
         false
+    }
+
+    pub fn capture_mouse(&mut self, _: bool) {
+        self.mouse = None;
+    }
+
+    pub fn mouse_motion(&mut self, window: &minifb::Window) -> Option<[f32; 2]> {
+        if !window.is_active() {
+            return None;
+        }
+        let now = window.get_unscaled_mouse_pos(minifb::MouseMode::Discard);
+        let motion = match (self.mouse, now) {
+            (Some(last), Some(now)) => [now.0 - last.0, now.1 - last.1],
+            _ => [0.0, 0.0],
+        };
+        self.mouse = now;
+        Some(motion)
+    }
+
+    pub fn mouse_is_inside(&self, window: &minifb::Window) -> bool {
+        window
+            .get_unscaled_mouse_pos(minifb::MouseMode::Discard)
+            .is_some()
     }
 }

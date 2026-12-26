@@ -109,7 +109,9 @@ the 8580, of which 63 pass.
 - The 8580's analogue half is simpler and less well founded: a filter whose cutoff follows the
   register in a straight line up to 12.5 kHz, even converters, and estimates for the resonance and
   for how quiet samples played through the volume register are.
-- The paddle inputs always read as not connected.
+- The paddle inputs take the value at the end of each 512-cycle measurement. On the real chip, changing
+  the port during a measurement spoils it, and paddles jitter. VICE's interactive `paddle`, `mmtest`,
+  `mouse-c64-1351` and `fc3detect` programs were tried by hand.
 
 ## Known disk drive gaps
 

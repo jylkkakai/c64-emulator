@@ -108,7 +108,7 @@ fn wrong_states_are_refused() {
 fn the_layout_has_not_changed() {
     assert_eq!(
         machine().save_state("").len(),
-        278_547,
+        278_553,
         "If the state of the machine changed, increase VERSION in state.rs, then update this size."
     );
 }

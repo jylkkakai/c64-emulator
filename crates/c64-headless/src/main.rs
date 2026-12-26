@@ -39,6 +39,7 @@ C64 options, carried out in the order given:
   --disk FILE        put a .d64/.g64 file in the drive
   --freeze           press the cartridge's freeze button
   --joystick SWITCHES  hold joystick 2 from now on: any of UDLRF, or - to let go
+  --paddles X,Y      turn the paddles in port 1, from 0 (right) to 255 (left)
   --type TEXT        type on the keyboard; \\n is RETURN
   --text             print the text screen
   --dump FROM-TO     print RAM, hex and inclusive
@@ -179,10 +180,9 @@ fn run_c64(args: Vec<String>, out: &mut impl Write) -> Result<(), String> {
             "--text" | "--new-cia" | "--c64c" | "--ntsc" | "--old-ntsc" | "--freeze" => {
                 String::new()
             }
-            "--cartridge" | "--disk" | "--wav" | "--roms" | "--dump" | "--joystick" | "--load"
-            | "--frames" | "--type" | "--screenshot" | "--save-state" | "--load-state" => {
-                args.next().ok_or(format!("{arg} needs a value"))?
-            }
+            "--cartridge" | "--disk" | "--wav" | "--roms" | "--dump" | "--joystick"
+            | "--paddles" | "--load" | "--frames" | "--type" | "--screenshot" | "--save-state"
+            | "--load-state" => args.next().ok_or(format!("{arg} needs a value"))?,
             _ => return Err(format!("unknown option '{arg}'\n{USAGE}")),
         };
         if arg == "--roms" {
@@ -267,6 +267,13 @@ fn run_c64(args: Vec<String>, out: &mut impl Write) -> Result<(), String> {
                         })
                 })?;
                 c64.memory.keyboard.set_joystick(2, switches);
+            }
+            "--paddles" => {
+                let values = value
+                    .split_once(',')
+                    .and_then(|(x, y)| Some([x.parse().ok()?, y.parse().ok()?]))
+                    .ok_or("--paddles needs two numbers from 0 to 255, such as 100,200")?;
+                c64.memory.pots.set(1, values);
             }
             "--type" => c64.type_text(&value.replace("\\n", "\n")),
             "--dump" => {
