@@ -67,7 +67,12 @@ cargo run --release -p c64-app -- game.tap
 ```
 
 The title bar shows how far the tape has played. `.t64` files aren't recordings but contain plain
-programs, and start at once. Nothing can be saved on tape.
+programs, and start at once.
+
+To save on tape, press Alt+1 for a new, empty tape, which is a file next to the game called `tape1.tap`
+or the first free number after it. When the C64 asks you to press RECORD and PLAY, press Alt+C, and
+Alt+P when it is done. To load it again, rewind it first with Alt+R. Recording replaces what is at that
+place on the tape, also on your game tapes, unless their files are read-only.
 
 Cartridges are `.crt` files:
 
@@ -129,6 +134,8 @@ The keyboard is mapped by position, so SHIFT+2 types a quote, as on the C64. Spe
 | Alt+M | Plug in a mouse, paddles, or neither |
 | Alt+W | Full speed without sound, or back to normal |
 | Alt+P | Play or stop the tape |
+| Alt+C | Record on the tape, or stop |
+| Alt+1 | Put in a new, empty tape |
 | Alt+R | Rewind the tape to its beginning |
 | Alt+Left, Alt+Right | Wind the tape by 10 seconds |
 | Alt+Enter | Fullscreen on or off (left Alt) |

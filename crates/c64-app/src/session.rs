@@ -65,14 +65,26 @@ fn read(file: &Path) -> Result<Vec<u8>, String> {
     std::fs::read(file).map_err(|e| format!("{}: {e}", name(file)))
 }
 
-/// Creates an empty disk with a name that isn't used yet, and returns its file.
+/// Creates an empty disk, and returns its file.
 fn create_disk(folder: &Path) -> Result<PathBuf, String> {
     let time = SystemTime::now().duration_since(UNIX_EPOCH);
     let time = time.map_or(0, |time| time.as_millis());
     // Two letters that differ from those of other disks.
     let id = [time / 26 % 26, time % 26].map(|n| b'A' + n as u8);
+    create_file(folder, "disk", "d64", |number| {
+        blank_d64(&format!("disk {number}"), id)
+    })
+}
+
+/// Creates a file with a number that isn't used yet. `content` gets the number.
+fn create_file(
+    folder: &Path,
+    kind: &str,
+    extension: &str,
+    content: impl Fn(u32) -> Vec<u8>,
+) -> Result<PathBuf, String> {
     for number in 1..1000 {
-        let file = folder.join(format!("disk{number}.d64"));
+        let file = folder.join(format!("{kind}{number}.{extension}"));
         // This never overwrites a file.
         let mut output = match std::fs::File::create_new(&file) {
             Ok(output) => output,
@@ -80,11 +92,11 @@ fn create_disk(folder: &Path) -> Result<PathBuf, String> {
             Err(e) => return Err(format!("{}: {e}", name(&file))),
         };
         output
-            .write_all(&blank_d64(&format!("disk {number}"), id))
+            .write_all(&content(number))
             .map_err(|e| format!("{}: {e}", name(&file)))?;
         return Ok(file);
     }
-    Err("There are too many disks already".into())
+    Err(format!("There are too many {kind}s already"))
 }
 
 fn check_disks(files: &[PathBuf]) -> Result<(), String> {
@@ -97,7 +109,9 @@ fn check_disks(files: &[PathBuf]) -> Result<(), String> {
 }
 
 fn read_tape(file: &Path) -> Result<Tape, String> {
-    Tape::from_image(&read(file)?).map_err(|e| format!("{}: {e}", name(file)))
+    let mut tape = Tape::from_image(&read(file)?).map_err(|e| format!("{}: {e}", name(file)))?;
+    tape.write_protected = std::fs::metadata(file).is_ok_and(|m| m.permissions().readonly());
+    Ok(tape)
 }
 
 impl Session {
@@ -246,6 +260,7 @@ impl Session {
     /// Replaces the disks or tapes but lets the machine run on.
     pub fn insert(&mut self, hardware: &Hardware, files: &[PathBuf]) -> Result<String, String> {
         if files.iter().all(|file| kind(file) == Ok(Kind::Tape)) {
+            self.save_tape()?;
             let tape = files.first().map(|file| read_tape(file)).transpose()?;
             self.c64.memory.datasette.insert(tape);
             self.tapes = files.to_vec();
@@ -275,6 +290,7 @@ impl Session {
         if self.tapes.len() < 2 {
             return Ok(None);
         }
+        self.save_tape()?;
         let next = (self.tape + 1) % self.tapes.len();
         let tape = read_tape(&self.tapes[next])?;
         self.c64.memory.datasette.insert(Some(tape));
@@ -304,7 +320,45 @@ impl Session {
             return Err("There is no tape".into());
         }
         datasette.set_playing(playing);
+        self.save_tape()?;
         Ok(if playing { "Tape: play" } else { "Tape: stop" }.into())
+    }
+
+    /// Presses RECORD and PLAY, or STOP if it was recording.
+    pub fn record_tape(&mut self) -> Result<String, String> {
+        let datasette = &mut self.c64.memory.datasette;
+        if datasette.is_recording() {
+            return self.play_tape();
+        }
+        datasette.start_recording()?;
+        Ok(format!("Recording on {}", self.tape_name()))
+    }
+
+    /// Creates an empty tape next to the game, and puts it in the recorder.
+    pub fn new_tape(&mut self) -> Result<String, String> {
+        self.save_tape()?;
+        let timing = self.c64.chips().timing();
+        let tape = Tape::blank(timing.mains_hz == 60);
+        let folder = self.state.parent().unwrap_or(Path::new(""));
+        let file = create_file(folder, "tape", "tap", |_| tape.to_image())?;
+        let place = (self.tape + 1).min(self.tapes.len());
+        self.tapes.insert(place, file);
+        self.tape = place;
+        self.c64.memory.datasette.insert(Some(tape));
+        Ok(format!("New tape: {}", self.tape_name()))
+    }
+
+    /// Writes what was recorded back to the tape's file.
+    fn save_tape(&mut self) -> Result<(), String> {
+        if let (Some(file), Some(tape)) =
+            (self.tapes.get(self.tape), self.c64.memory.datasette.tape())
+            && tape.changed()
+        {
+            replace(file, &tape.to_image())
+                .map_err(|e| format!("Changes to {} are not saved: {e}", name(file)))?;
+            tape.mark_saved();
+        }
+        Ok(())
     }
 
     /// Winds the tape by seconds, or to the beginning.
@@ -318,8 +372,9 @@ impl Session {
         Ok(format!("Tape at {percent}%"))
     }
 
-    /// Writes what the program changed on the disk or cartridge back to their files.
+    /// Writes what the program changed on disks, the tape or the cartridge back to their files.
     pub fn save_media(&mut self) -> Result<(), String> {
+        self.save_tape()?;
         for (disks, drive) in self.disks.iter().zip(&mut self.c64.memory.drives) {
             disks.save(drive)?;
         }
@@ -379,6 +434,7 @@ impl Session {
         let Some(index) = self.tapes.iter().position(|file| name(file) == wanted) else {
             return Ok(false);
         };
+        self.save_tape()?;
         let tape = read_tape(&self.tapes[index])?;
         self.c64.memory.datasette.swap(tape);
         self.tape = index;
@@ -399,6 +455,7 @@ impl Session {
         };
         let datasette = &self.c64.memory.datasette;
         let tape = match datasette.percent() {
+            Some(_) if datasette.is_recording() => " [recording]".into(),
             Some(percent) if datasette.is_playing() => format!(" [tape {percent}%]"),
             _ => String::new(),
         };

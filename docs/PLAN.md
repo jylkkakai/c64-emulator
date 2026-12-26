@@ -163,8 +163,9 @@ all of them pass.
 
 ## Known tape gaps
 
-- Tapes only play. Recording isn't supported.
+- Recording gives a perfect copy of the signal, rounded to 8 cycles as `.tap` files are. It starts and
+  ends at once, and a saved state doesn't remember that a recording was going on.
 - The time the motor takes to start and stop is an estimate.
-- There is no public test suite for tapes. The test saves a program with the original KERNAL and
-  loads the recorded signal again. Fast loaders were only tried by hand, with six tapes from
+- There is no public test suite for tapes. The test saves programs with the original KERNAL and
+  loads them again. Fast loaders were only tried by hand, with six tapes from
   Martin Piper's C64Public repository, which all worked.

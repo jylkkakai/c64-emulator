@@ -116,6 +116,12 @@ fn run() -> Result<(), String> {
             if pressed(Key::R) {
                 results.push(session.wind_tape(None));
             }
+            if pressed(Key::C) {
+                results.push(session.record_tape());
+            }
+            if pressed(Key::Key1) {
+                results.push(session.new_tape());
+            }
             for (key, seconds) in [(Key::Left, -10), (Key::Right, 10)] {
                 if window.is_key_pressed(key, KeyRepeat::Yes) {
                     results.push(session.wind_tape(Some(seconds)));

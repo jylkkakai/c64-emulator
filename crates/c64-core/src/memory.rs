@@ -219,7 +219,7 @@ impl Memory {
     /// Runs the chips, but not the CPU, for one cycle.
     pub(crate) fn tick_chips(&mut self, pc: u16) {
         self.update_light_pen();
-        if self.datasette.tick(self.tape_motor()) {
+        if self.datasette.tick(self.tape_motor(), self.tape_output()) {
             self.cia1.trigger_flag();
         }
         self.cia1.tick();
@@ -258,8 +258,8 @@ impl Memory {
         self.port.ddr & !self.port.data & 0x20 != 0
     }
 
-    /// The level of the signal that a tape would record.
-    pub fn tape_output(&self) -> bool {
+    /// The level of the signal that a tape records.
+    fn tape_output(&self) -> bool {
         self.port.ddr & self.port.data & 0x08 != 0
     }
 
