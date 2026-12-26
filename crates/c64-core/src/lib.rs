@@ -2,6 +2,7 @@
 //! same input always produces the same output.
 
 pub mod bus;
+pub mod cartridge;
 pub mod cia;
 pub mod cpu;
 pub mod drive;

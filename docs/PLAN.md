@@ -113,4 +113,15 @@ Also:
 
 - The serial register's CNT and SP pins aren't modelled, so it can't exchange data with devices.
 - 6526 chips from one batch (marked 4485) behave differently. They aren't modelled.
-- Cartridges work without bank switching only.
+
+## Known cartridge gaps
+
+VICE's cartridge programs for the supported types are in `crates/c64-core/tests/vice-carts.txt`;
+all of them pass.
+
+- Retro Replay, Super Snapshot, Expert, GMod and many rarer types aren't supported. They give an
+  error.
+- The bank switching of game cartridges and of the Final Cartridge III, and the freeze button,
+  follow the descriptions in the VICE manual. They are tested with made-up ROMs, not with real
+  ones.
+- An EasyFlash erases and programs its flash memory at once, while a real one takes time.

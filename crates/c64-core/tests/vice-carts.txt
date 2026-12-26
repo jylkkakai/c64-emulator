@@ -1,0 +1,29 @@
+# Cartridge tests from VICE's test bench: folder, program or cartridge, what to check, cycle limit, and
+# the cartridge for a program. Those for unsupported cartridges are left out, and
+# ef-eapi/test-eapi.crt, which expects the emulator to put a flash driver into the file.
+aracidtest,test-ramdetect-ar.prg,exitcode,10000000,ardummy.crt
+aracidtest,test-ramsizedetect-ar.prg,exitcode,11000000,ardummy.crt
+aracidtest,test-ariotest1-ar.prg,exitcode,10000000,ardummy.crt
+aracidtest,test-ariotest2-ar.prg,exitcode,10000000,ardummy.crt
+aracidtest,test-arramtest2-ar.prg,exitcode,11000000,ardummy.crt
+aracidtest,test-ramdetect-ar.prg,exitcode,10000000,npdummy.crt
+aracidtest,test-ramsizedetect-ar.prg,exitcode,11000000,npdummy.crt
+aracidtest,test-ariotest1-ar.prg,exitcode,10000000,npdummy.crt
+aracidtest,test-ariotest2-ar.prg,exitcode,10000000,npdummy.crt
+aracidtest,test-arramtest2-ar.prg,exitcode,11000000,npdummy.crt
+.,8kgame.crt,exitcode,2500000
+.,16kgame.crt,exitcode,2500000
+.,romram.crt,exitcode,100000
+ef-test,ef_test.crt,exitcode,500000
+nordicpower,artest.crt,exitcode,100000
+nordicpower,nptest.crt,exitcode,100000
+nordicpower,arramwrite.crt,exitcode,1000000
+nordicpower,npramwrite.crt,exitcode,1000000
+nordicpower,arramwrite.prg,exitcode,10000000,ardummy.crt
+nordicpower,safearramwrite.prg,exitcode,10000000,ardummy.crt
+nordicpower,npramwrite.prg,exitcode,10000000,npdummy.crt
+supergames,supergames.crt,exitcode,100000
+tamtest,tamtest.crt,exitcode,35000000
+ultimax,8k-vic-ef.crt,screenshot,10000000
+ultimax,16k-vic-ef.crt,screenshot,10000000
+ultimax,ultimax-vic-ef.crt,screenshot,10000000

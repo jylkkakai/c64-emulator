@@ -2,8 +2,8 @@
 
 A Commodore 64 emulator in Rust, stepped one clock cycle at a time. It models a PAL machine.
 
-**Status:** in development. It boots to BASIC, loads `.prg` files and disks, and runs games with
-sound and a joystick on the keyboard. There is no tape or cartridge support in the app yet. See the
+**Status:** in development. It boots to BASIC, loads `.prg` files, disks and cartridges, and runs
+games with sound and a joystick on the keyboard. There is no tape support yet. See the
 [plan](docs/PLAN.md) for the phases, their status and the known gaps.
 
 ## Layout
@@ -46,6 +46,22 @@ The title bar shows `[disk]` while the drive's light is on. What programs save g
 `.d64` file when you change disks or close the window. `.g64` files, `.d64` files with error
 information and read-only files are write-protected.
 
+Cartridges are `.crt` files:
+
+```
+cargo run --release -p c64-app -- game.crt
+```
+
+You can add disks or a program after it. With a cartridge, disks are only put in the drive, so load
+from them yourself. These types work:
+
+- Games: plain 8K, 16K and Ultimax cartridges, Ocean, Magic Desk (also 16K banks), System 3 and
+  C64GS, Fun Play, Super Games, Dinamic, Zaxxon
+- EasyFlash; what a program writes to its flash memory goes back into the `.crt` file when you
+  close the window
+- Tools: Action Replay, Nordic Power and Atomic Power, Final Cartridge III, Epyx FastLoad,
+  Simons' BASIC
+
 The keyboard is mapped by position, so SHIFT+2 types a quote, as on the C64. Special keys:
 
 | PC | C64 |
@@ -58,6 +74,7 @@ The keyboard is mapped by position, so SHIFT+2 types a quote, as on the C64. Spe
 | Delete | Up arrow |
 | Insert | Pound |
 | Page Down | Insert the next disk |
+| End | Freeze button of an Action Replay or similar cartridge |
 | F11 | Sound off or on |
 | F12 | Reset the machine |
 
@@ -102,8 +119,8 @@ The tests use:
 - [Klaus Dormann's 6502 functional test](https://github.com/Klaus2m5/6502_65C02_functional_tests)
 - Wolfgang Lorenz's C64 Emulator Test Suite, from the
   [VICE](https://vice-emu.sourceforge.io) project
-- 581 programs from VICE's test bench: 168 for the VIC-II, 156 for the CIA, 100 for the SID, 72
-  for the CPU, 46 for the disk drive and 39 for interrupts. The ones that don't pass yet are
+- 607 programs from VICE's test bench: 168 for the VIC-II, 156 for the CIA, 100 for the SID, 72
+  for the CPU, 46 for the disk drive, 39 for interrupts and 26 for cartridges. The ones that don't pass yet are
   listed in the `-failing.txt` files in `crates/c64-core/tests`.
 
 ## Headless runner

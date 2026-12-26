@@ -65,8 +65,8 @@ impl Disks {
     }
 }
 
-/// Replaces a file in one step, so that a failure can't leave half a disk.
-fn replace(file: &Path, data: &[u8]) -> std::io::Result<()> {
+/// Replaces a file in one step, so that a failure can't leave half a file.
+pub fn replace(file: &Path, data: &[u8]) -> std::io::Result<()> {
     let mut temporary = file.as_os_str().to_owned();
     temporary.push(".new");
     std::fs::write(&temporary, data)?;

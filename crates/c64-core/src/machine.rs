@@ -1,11 +1,12 @@
 //! The assembled computer.
 
 use crate::bus::Bus;
+use crate::cartridge::Cartridge;
 use crate::cia::CiaModel;
 use crate::cpu::{Cpu, Pins};
 use crate::drive::{Disk, Drive, ROM_SIZE};
 use crate::keyboard::Key;
-use crate::memory::{Cartridge, Memory, Roms};
+use crate::memory::{Memory, Roms};
 
 // PAL timing.
 pub const CLOCK_HZ: u32 = 985_248;
@@ -53,7 +54,9 @@ impl C64 {
         memory.tick_chips(self.cpu.registers().pc);
         let pins = Pins {
             irq: memory.cia1.irq() || memory.vic.irq(),
-            nmi: memory.cia2.irq() || memory.restore_key,
+            nmi: memory.cia2.irq()
+                || memory.restore_key
+                || memory.cartridge.as_ref().is_some_and(Cartridge::nmi),
             rdy: memory.vic.bus_available(),
         };
         self.cpu.tick(memory, pins);

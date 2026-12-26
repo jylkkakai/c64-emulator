@@ -45,6 +45,10 @@ pub(crate) struct VicBus<'a> {
     pub character: &'a [u8; 0x1000],
     pub color_ram: &'a [u8; 0x400],
     pub bank: u8,
+    /// In a cartridge's Ultimax mode there is no character ROM. Instead the last 4 KiB of the
+    /// cartridge's ROM appear at the end of every bank.
+    pub ultimax: bool,
+    pub ultimax_rom: Option<&'a [u8; 0x2000]>,
     /// What the stopping CPU has on the data bus, which the VIC-II picks up when it reads
     /// before the CPU has let go.
     pub cpu_data: u8,
@@ -53,13 +57,15 @@ pub(crate) struct VicBus<'a> {
 impl VicBus<'_> {
     /// The character ROM shows up in banks 0 and 2.
     fn is_character_rom(&self, addr: u16) -> bool {
-        self.bank & 1 == 0 && addr & 0x3000 == 0x1000
+        !self.ultimax && self.bank & 1 == 0 && addr & 0x3000 == 0x1000
     }
 
     fn read(&self, addr: u16) -> u8 {
         let addr = addr & 0x3FFF;
         if self.is_character_rom(addr) {
             self.character[(addr & 0xFFF) as usize]
+        } else if let (0x3000, Some(rom)) = (addr & 0x3000, self.ultimax_rom) {
+            rom[(addr & 0xFFF | 0x1000) as usize]
         } else {
             self.ram[(self.bank as usize) << 14 | addr as usize]
         }

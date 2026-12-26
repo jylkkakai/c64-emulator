@@ -36,6 +36,8 @@ impl Setup {
             character: &self.character,
             color_ram: &self.color_ram,
             bank: 0,
+            ultimax: false,
+            ultimax_rom: None,
             cpu_data: 0,
         });
     }

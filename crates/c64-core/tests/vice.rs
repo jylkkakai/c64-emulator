@@ -1,6 +1,8 @@
 //! The VICE project's test programs. They report through $D7FF, and many are judged by comparing
-//! the picture with a reference. The `-failing.txt` lists name those we don't pass yet: the test fails if one of the others breaks, or if a listed one starts to pass.
+//! the picture with a reference. The `-failing.txt` lists name those we don't pass yet: the test
+//! fails if one of the others breaks, or if a listed one starts to pass.
 
+use c64_core::cartridge::Cartridge;
 use c64_core::cia::CiaModel;
 use c64_core::drive::{Disk, ROM_SIZE};
 use c64_core::machine::C64;
@@ -11,7 +13,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct Test {
     name: String,
-    program: PathBuf,
+    /// Cartridges can also run on their own.
+    program: Option<PathBuf>,
+    cartridge: Option<PathBuf>,
     reference: Option<PathBuf>,
     disk: Option<PathBuf>,
     cia_model: CiaModel,
@@ -34,9 +38,11 @@ fn read_tests(list: &str, folder: &Path) -> Vec<Test> {
         .map(|line| {
             let fields: Vec<&str> = line.split(',').collect();
             let folder = folder.join(fields[0]);
-            // The last field is a disk image or the newer CIA.
+            // The last field is a disk image, a cartridge or the newer CIA.
             let option = fields.get(4).copied();
-            let disk = option.filter(|&option| option != "cia-new");
+            let is_cartridge = |file: &&str| file.ends_with(".crt");
+            let cartridge = [fields[1]].into_iter().chain(option).find(is_cartridge);
+            let disk = option.filter(|option| *option != "cia-new" && !is_cartridge(option));
             Test {
                 name: match option {
                     Some(option) => format!("{}/{} with {option}", fields[0], fields[1]),
@@ -52,7 +58,8 @@ fn read_tests(list: &str, folder: &Path) -> Vec<Test> {
                     "timeout" => Expected::Timeout,
                     _ => Expected::Success,
                 },
-                program: folder.join(fields[1]),
+                program: (!is_cartridge(&fields[1])).then(|| folder.join(fields[1])),
+                cartridge: cartridge.map(|file| folder.join(file)),
                 reference: (fields[2] == "screenshot")
                     .then(|| folder.join("references").join(format!("{}.png", fields[1]))),
                 limit: fields[3].parse().unwrap(),
@@ -92,13 +99,19 @@ fn run(
     drive_rom: Option<Box<[u8; ROM_SIZE]>>,
     output: Option<&Path>,
 ) -> Result<(), String> {
-    let program = std::fs::read(&test.program).map_err(|e| {
-        format!(
-            "{}: {e}\nRun scripts/fetch-test-data.ps1 first.",
-            test.program.display()
-        )
-    })?;
-    let mut c64 = C64::new(roms, None, test.cia_model);
+    let read = |path: &PathBuf| {
+        std::fs::read(path).map_err(|e| {
+            format!(
+                "{}: {e}\nRun scripts/fetch-test-data.ps1 first.",
+                path.display()
+            )
+        })
+    };
+    let cartridge = match &test.cartridge {
+        Some(path) => Some(Cartridge::from_crt(&read(path)?)?),
+        None => None,
+    };
+    let mut c64 = C64::new(roms, cartridge, test.cia_model);
     if let Some(rom) = drive_rom {
         c64.connect_drive(rom);
         let disk = test.disk.as_ref().map(|path| {
@@ -107,12 +120,18 @@ fn run(
         });
         c64.memory.drive.as_mut().unwrap().insert(disk);
     }
-    while !c64.screen_text().contains("READY.") {
-        c64.run_frame();
+    if let Some(program) = &test.program {
+        let program = read(program)?;
+        while !c64.screen_text().contains("READY.") {
+            if c64.cycle() > test.limit {
+                return Err("BASIC didn't start".into());
+            }
+            c64.run_frame();
+        }
+        (0..5).for_each(|_| c64.run_frame());
+        let start = c64.load_prg(&program)?;
+        c64.type_text(&start);
     }
-    (0..5).for_each(|_| c64.run_frame());
-    let start = c64.load_prg(&program)?;
-    c64.type_text(&start);
 
     // The limits allow for VICE's own slower start.
     while c64.memory.debug_register.is_none() && c64.cycle() < test.limit {
@@ -258,6 +277,15 @@ fn cpu_programs() {
         "cpu",
         include_str!("vice-cpu.txt"),
         include_str!("vice-cpu-failing.txt"),
+    );
+}
+
+#[test]
+fn carts_programs() {
+    run_all(
+        "carts",
+        include_str!("vice-carts.txt"),
+        include_str!("vice-carts-failing.txt"),
     );
 }
 

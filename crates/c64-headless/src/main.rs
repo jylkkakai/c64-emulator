@@ -2,6 +2,7 @@
 //! CPU with 64 KiB of RAM, for low-level tests.
 
 use c64_core::bus::{Bus, FlatRam};
+use c64_core::cartridge::Cartridge;
 use c64_core::cia::CiaModel;
 use c64_core::cpu::{Cpu, FLAG_I, Pins, Registers};
 use c64_core::drive::Disk;
@@ -26,9 +27,11 @@ Options:
 C64 options, carried out in the order given:
   --roms FOLDER      ROM images (default roms, or roms/open if that has none)
   --new-cia          use the later 6526A chips
+  --cartridge FILE   start with a .crt file plugged in
   --frames N         run N frames; 50 are about a second
   --load FILE        wait for BASIC, then load a .prg or .d64/.g64 file and start it
   --disk FILE        put a .d64/.g64 file in the drive
+  --freeze           press the cartridge's freeze button
   --joystick SWITCHES  hold joystick 2 from now on: any of UDLRF, or - to let go
   --type TEXT        type on the keyboard; \\n is RETURN
   --text             print the text screen
@@ -160,23 +163,30 @@ fn run_c64(args: Vec<String>, out: &mut impl Write) -> Result<(), String> {
     let mut steps = Vec::new();
     let mut folder = c64_files::default_rom_folder();
     let mut cia_model = CiaModel::Mos6526;
+    let mut cartridge = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let value = match arg.as_str() {
-            "--text" | "--new-cia" => String::new(),
-            "--disk" | "--wav" | "--roms" | "--dump" | "--joystick" | "--load" | "--frames"
-            | "--type" | "--screenshot" => args.next().ok_or(format!("{arg} needs a value"))?,
+            "--text" | "--new-cia" | "--freeze" => String::new(),
+            "--cartridge" | "--disk" | "--wav" | "--roms" | "--dump" | "--joystick" | "--load"
+            | "--frames" | "--type" | "--screenshot" => {
+                args.next().ok_or(format!("{arg} needs a value"))?
+            }
             _ => return Err(format!("unknown option '{arg}'\n{USAGE}")),
         };
         if arg == "--roms" {
             folder = PathBuf::from(value);
+        } else if arg == "--cartridge" {
+            let error = |e: String| format!("{value}: {e}");
+            let data = std::fs::read(&value).map_err(|e| error(e.to_string()))?;
+            cartridge = Some(Cartridge::from_crt(&data).map_err(error)?);
         } else if arg == "--new-cia" {
             cia_model = CiaModel::Mos6526A;
         } else {
             steps.push((arg, value));
         }
     }
-    let mut c64 = C64::new(c64_files::load_roms(&folder)?, None, cia_model);
+    let mut c64 = C64::new(c64_files::load_roms(&folder)?, cartridge, cia_model);
     if let Some(rom) = c64_files::load_drive_rom(&folder)? {
         c64.connect_drive(rom);
     }
@@ -204,6 +214,10 @@ fn run_c64(args: Vec<String>, out: &mut impl Write) -> Result<(), String> {
                 let disk = Disk::from_image(&data).map_err(|e| format!("{value}: {e}"))?;
                 let drive = c64.memory.drive.as_mut().ok_or("no drive ROM")?;
                 drive.insert(Some(disk));
+            }
+            "--freeze" => {
+                let cartridge = c64.memory.cartridge.as_mut();
+                cartridge.ok_or("no cartridge")?.freeze();
             }
             "--joystick" => {
                 let switches = value.chars().try_fold(0, |sum, c| {

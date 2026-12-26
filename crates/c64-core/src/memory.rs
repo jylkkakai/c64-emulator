@@ -1,6 +1,7 @@
 //! Memory banking: the 6510's I/O port, the PLA, and everything on the CPU's bus.
 
 use crate::bus::Bus;
+use crate::cartridge::{Cartridge, IoPage};
 use crate::cia::{Cia, CiaModel};
 use crate::drive::{Drive, SerialLines};
 use crate::keyboard::Keyboard;
@@ -18,17 +19,6 @@ pub struct Roms {
     pub basic: Box<[u8; 0x2000]>,
     pub kernal: Box<[u8; 0x2000]>,
     pub character: Box<[u8; 0x1000]>,
-}
-
-/// A cartridge without bank switching. The lines are active low, so false means asserted.
-#[derive(Clone)]
-pub struct Cartridge {
-    pub exrom: bool,
-    pub game: bool,
-    /// Seen at $8000.
-    pub roml: Box<[u8; 0x2000]>,
-    /// Seen at $A000, or at $E000 in Ultimax mode.
-    pub romh: Box<[u8; 0x2000]>,
 }
 
 /// What the PLA selects for an address.
@@ -144,8 +134,10 @@ pub struct Memory {
     pub drive: Option<Drive>,
     pub(crate) vic: Vic,
     pub(crate) cycle: u64,
+    pub cartridge: Option<Cartridge>,
+    /// Writes by the CPU without a read in between. Only interrupts make three.
+    writes_in_a_row: u8,
     roms: Roms,
-    cartridge: Option<Cartridge>,
     color_ram: Box<[u8; 0x400]>,
     port: CpuPort,
     /// Last value written to $D7FF. Nothing is there on a real C64, but the VICE test programs
@@ -165,8 +157,9 @@ impl Memory {
             drive: None,
             vic: Vic::new(),
             cycle: 0,
-            roms,
             cartridge,
+            writes_in_a_row: 0,
+            roms,
             color_ram: Box::new([0; 0x400]),
             port: CpuPort::new(),
             debug_register: None,
@@ -180,6 +173,9 @@ impl Memory {
         self.sid.reset();
         if let Some(drive) = &mut self.drive {
             drive.reset();
+        }
+        if let Some(cartridge) = &mut self.cartridge {
+            cartridge.reset();
         }
         self.vic = Vic::new();
         self.port = CpuPort::new();
@@ -195,11 +191,22 @@ impl Memory {
         if let Some(drive) = &mut self.drive {
             drive.tick(lines);
         }
+        let bank = self.vic_bank();
+        let (mut ultimax, mut ultimax_rom) = (false, None);
+        if let Some(cartridge) = &mut self.cartridge {
+            cartridge.tick();
+            ultimax = is_ultimax(cartridge);
+            if ultimax {
+                ultimax_rom = cartridge.high_rom();
+            }
+        }
         self.vic.tick(&VicBus {
             ram: &self.ram,
             character: &self.roms.character,
             color_ram: &self.color_ram,
-            bank: self.vic_bank(),
+            bank,
+            ultimax,
+            ultimax_rom,
             cpu_data: self.ram[pc as usize],
         });
     }
@@ -254,7 +261,7 @@ impl Memory {
         let (exrom, game) = self
             .cartridge
             .as_ref()
-            .map_or((true, true), |c| (c.exrom, c.game));
+            .map_or((true, true), Cartridge::lines);
         decode(addr, self.port.banking(), exrom, game)
     }
 
@@ -271,7 +278,18 @@ impl Memory {
                 let (a, b) = (self.serial_pins(), self.cia2.output_b());
                 self.cia2.read(addr as u8, a, b)
             }
-            _ => self.vic.phi1_data(),
+            page => {
+                let page = if page == 0xE {
+                    IoPage::One
+                } else {
+                    IoPage::Two
+                };
+                let value = self
+                    .cartridge
+                    .as_mut()
+                    .and_then(|cartridge| cartridge.read_io(page, addr as u8));
+                value.unwrap_or(self.vic.phi1_data())
+            }
         }
     }
 
@@ -290,18 +308,39 @@ impl Memory {
                 self.update_light_pen();
             }
             0xD => self.cia2.write(addr as u8, value),
-            _ => {}
+            page => {
+                let page = if page == 0xE {
+                    IoPage::One
+                } else {
+                    IoPage::Two
+                };
+                if let Some(cartridge) = &mut self.cartridge {
+                    cartridge.write_io(page, addr as u8, value);
+                }
+            }
         }
     }
 }
 
+fn is_ultimax(cartridge: &Cartridge) -> bool {
+    cartridge.lines() == (true, false)
+}
+
 impl Bus for Memory {
     fn read(&mut self, addr: u16) -> u8 {
+        self.writes_in_a_row = 0;
         let offset = (addr & 0x1FFF) as usize;
         match self.area(addr) {
             Area::Ram => match addr {
                 0 => self.port.ddr,
                 1 => self.port.read_data(self.cycle),
+                0x8000..=0x9FFF => {
+                    let conflict = self
+                        .cartridge
+                        .as_ref()
+                        .and_then(|cartridge| cartridge.low_conflict(offset));
+                    self.ram[addr as usize] | conflict.unwrap_or(0)
+                }
                 _ => self.ram[addr as usize],
             },
             Area::Basic => self.roms.basic[offset],
@@ -310,37 +349,54 @@ impl Bus for Memory {
             Area::Io => self.read_io(addr),
             Area::RomL => self
                 .cartridge
-                .as_ref()
-                .map_or(self.vic.phi1_data(), |c| c.roml[offset]),
+                .as_mut()
+                .and_then(|cartridge| cartridge.read_low(offset))
+                .unwrap_or(self.vic.phi1_data()),
             Area::RomH => self
                 .cartridge
-                .as_ref()
-                .map_or(self.vic.phi1_data(), |c| c.romh[offset]),
+                .as_mut()
+                .and_then(|cartridge| cartridge.read_high(offset))
+                .unwrap_or(self.vic.phi1_data()),
             Area::Open => self.vic.phi1_data(),
         }
     }
 
     fn write(&mut self, addr: u16, value: u8) {
-        let ultimax = self.cartridge.as_ref().is_some_and(|c| c.exrom && !c.game);
-        match self.area(addr) {
-            Area::Io => self.write_io(addr, value),
-            Area::Open | Area::RomL | Area::RomH if ultimax => {}
-            // Writes to ROM reach the RAM underneath.
-            _ => {
-                match addr {
-                    0 => self.port.write_ddr(value, self.cycle),
-                    1 => self.port.data = value,
-                    _ => {}
-                }
-                self.ram[addr as usize] = value;
+        self.writes_in_a_row = self.writes_in_a_row.saturating_add(1);
+        let area = self.area(addr);
+        if area == Area::Io {
+            return self.write_io(addr, value);
+        }
+        if let Some(cartridge) = &mut self.cartridge {
+            if self.writes_in_a_row == 3 {
+                cartridge.interrupt_started();
+            }
+            let ultimax = is_ultimax(cartridge);
+            let offset = (addr & 0x1FFF) as usize;
+            let mut kept = ultimax && area != Area::Ram;
+            if addr >> 13 == 4 {
+                cartridge.write_low(offset, value);
+            } else if area == Area::RomH {
+                kept |= cartridge.write_high(offset, value);
+            }
+            if kept {
+                return;
             }
         }
+        // Writes to ROM reach the RAM underneath.
+        match addr {
+            0 => self.port.write_ddr(value, self.cycle),
+            1 => self.port.data = value,
+            _ => {}
+        }
+        self.ram[addr as usize] = value;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cartridge::tests::crt;
     use crate::keyboard::Key;
 
     const REGIONS: [u16; 6] = [0x0000, 0x1000, 0x8000, 0xA000, 0xD000, 0xE000];
@@ -428,15 +484,14 @@ mod tests {
 
     #[test]
     fn cartridges_appear() {
-        let cartridge = |exrom, game| {
-            Some(Cartridge {
-                exrom,
-                game,
-                roml: Box::new([0x11; 0x2000]),
-                romh: Box::new([0x22; 0x2000]),
-            })
+        let cartridge = |exrom, game, high| {
+            let chips = [
+                (0, 0x8000, vec![0x11; 0x2000]),
+                (0, high, vec![0x22; 0x2000]),
+            ];
+            Cartridge::from_crt(&crt(0, exrom, game, &chips)).unwrap()
         };
-        let mut m = memory(cartridge(false, false));
+        let mut m = memory(Some(cartridge(false, false, 0xA000)));
         assert_eq!(
             (m.read(0x8000), m.read(0xBFFF), m.read(0xE000)),
             (0x11, 0x22, 0xEE)
@@ -444,7 +499,7 @@ mod tests {
         m.write(0x8000, 5);
         assert_eq!(m.ram[0x8000], 5);
 
-        let mut m = memory(cartridge(true, false));
+        let mut m = memory(Some(cartridge(true, false, 0xE000)));
         assert_eq!((m.read(0x8000), m.read(0xFFFF)), (0x11, 0x22));
         m.write(0x5000, 5);
         assert_eq!(m.ram[0x5000], 0);
