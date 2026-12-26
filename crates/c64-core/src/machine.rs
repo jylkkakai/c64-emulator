@@ -7,6 +7,7 @@ use crate::cpu::{Cpu, Pins};
 use crate::drive::{Disk, Drive, ROM_SIZE};
 use crate::keyboard::Key;
 use crate::memory::{Memory, Roms};
+use crate::tape::Tape;
 use serde::{Deserialize, Serialize};
 
 // PAL timing.
@@ -140,11 +141,26 @@ impl C64 {
         drive.insert(Some(disk));
         self.wait_for_basic()?;
         self.type_text("load\"*\",8,1\n");
-        // The keyboard buffer keeps this until loading is done.
+        self.queue_run();
+        Ok(())
+    }
+
+    /// Waits for BASIC to start if it hasn't yet, then loads and runs the first program on a
+    /// tape. Loading then takes minutes.
+    pub fn start_tape(&mut self, tape: Tape) -> Result<(), String> {
+        self.memory.datasette.insert(Some(tape));
+        self.wait_for_basic()?;
+        self.type_text("load\n");
+        self.queue_run();
+        self.memory.datasette.set_playing(true);
+        Ok(())
+    }
+
+    /// Types RUN ahead: the keyboard buffer keeps it until loading is done.
+    fn queue_run(&mut self) {
         const COMMAND: &[u8] = b"RUN\r";
         self.memory.ram[0x277..][..COMMAND.len()].copy_from_slice(COMMAND);
         self.memory.ram[0xC6] = COMMAND.len() as u8;
-        Ok(())
     }
 
     fn wait_for_basic(&mut self) -> Result<(), String> {

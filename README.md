@@ -2,9 +2,9 @@
 
 A Commodore 64 emulator in Rust, stepped one clock cycle at a time. It models a PAL machine.
 
-**Status:** in development. It boots to BASIC, loads `.prg` files, disks and cartridges, and runs
-games with sound and a joystick on the keyboard. There is no tape support yet. See the
-[plan](docs/PLAN.md) for the phases, their status and the known gaps.
+**Status:** in development. It boots to BASIC, loads `.prg` files, disks, tapes and cartridges, and
+runs games with sound and a joystick on the keyboard. See the [plan](docs/PLAN.md) for the phases,
+their status and the known gaps.
 
 ## Layout
 
@@ -46,14 +46,23 @@ The title bar shows `[disk]` while the drive's light is on. What programs save g
 `.d64` file when you change disks or close the window. `.g64` files, `.d64` files with error
 information and read-only files are write-protected.
 
+Tapes are `.tap` files. They load as slowly as on a real C64, so press Alt+W for full speed:
+
+```
+cargo run --release -p c64-app -- game.tap
+```
+
+The title bar shows how far the tape has played. `.t64` files aren't recordings but contain plain
+programs, and start at once. Nothing can be saved on tape.
+
 Cartridges are `.crt` files:
 
 ```
 cargo run --release -p c64-app -- game.crt
 ```
 
-You can add disks or a program after it. With a cartridge, disks are only put in the drive, so load
-from them yourself. These types work:
+You can add disks, tapes or a program after it. With a cartridge, disks and tapes are only put in,
+so load from them yourself. These types work:
 
 - Games: plain 8K, 16K and Ultimax cartridges, Ocean, Magic Desk (also 16K banks), System 3 and
   C64GS, Fun Play, Super Games, Dinamic, Zaxxon
@@ -63,7 +72,7 @@ from them yourself. These types work:
   Simons' BASIC
 
 You can also drop files on the window. The emulator then starts over with those files. Hold Shift
-while dropping disks to only put them in the drive, for a game that is already running.
+while dropping disks or tapes to only put them in, for a game that is already running.
 
 Alt+S saves the machine's state, and Alt+L goes back to it, also after closing the emulator. The
 state is kept next to the game, as `game.d64.state` for example, and each save replaces the last.
@@ -81,11 +90,15 @@ The keyboard is mapped by position, so SHIFT+2 types a quote, as on the C64. Spe
 | ` | Left arrow |
 | Delete | Up arrow |
 | Insert | Pound |
-| Page Down | Insert the next disk |
+| Page Down | Insert the next disk or tape |
 | End | Freeze button of an Action Replay or similar cartridge |
 | F11 | Sound off or on |
 | F12 | Reset the machine |
 | Alt+S, Alt+L | Save or load the machine's state (left Alt) |
+| Alt+W | Full speed without sound, or back to normal |
+| Alt+P | Play or stop the tape |
+| Alt+R | Rewind the tape to its beginning |
+| Alt+Left, Alt+Right | Wind the tape by 10 seconds |
 | Alt+Enter | Fullscreen on or off (left Alt) |
 
 The numeric keypad is a joystick, with 0, 5 or right Ctrl as the fire button. The window title

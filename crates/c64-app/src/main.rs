@@ -21,7 +21,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 const USAGE: &str =
-    "Usage: c64 [--roms FOLDER] [CARTRIDGE.crt] [PROGRAM.prg | DISK.d64 | DISK.g64 ...]";
+    "Usage: c64 [--roms FOLDER] [CARTRIDGE.crt] [FILE.prg | .t64 | .tap | .d64 | .g64 ...]";
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
@@ -51,6 +51,7 @@ fn run() -> Result<(), String> {
         }
     };
     let mut muted = false;
+    let mut fast = false;
 
     let mut joystick = Joystick {
         port: 2,
@@ -77,7 +78,7 @@ fn run() -> Result<(), String> {
         let mut fullscreen = None;
         if let Some(drop) = native.dropped() {
             results.push(if drop.shift {
-                session.insert_disks(&drop.files)
+                session.insert(&drop.files)
             } else {
                 restart(&mut session, &roms, &drop.files, audio.as_ref())
             });
@@ -91,12 +92,28 @@ fn run() -> Result<(), String> {
             if pressed(Key::L) {
                 results.push(session.load_state());
             }
+            if pressed(Key::P) {
+                results.push(session.play_tape());
+            }
+            if pressed(Key::R) {
+                results.push(session.wind_tape(None));
+            }
+            for (key, seconds) in [(Key::Left, -10), (Key::Right, 10)] {
+                if window.is_key_pressed(key, KeyRepeat::Yes) {
+                    results.push(session.wind_tape(Some(seconds)));
+                }
+            }
+            if pressed(Key::W) {
+                fast = !fast;
+                let text = if fast { "Full speed" } else { "Normal speed" };
+                results.push(Ok(text.into()));
+            }
             if pressed(Key::Enter) {
                 fullscreen = Some(native.toggle_fullscreen());
             }
         }
         if pressed(Key::PageDown) {
-            results.extend(session.next_disk().transpose());
+            results.extend(session.next().transpose());
         }
         if let Some(fullscreen) = fullscreen {
             window.set_cursor_visibility(!fullscreen);
@@ -124,7 +141,14 @@ fn run() -> Result<(), String> {
         c64.memory.keyboard.set_joystick(3 - joystick.port, 0);
         muted ^= window.is_key_pressed(Key::F11, KeyRepeat::No);
         c64.run_frame();
-        if let Some(audio) = &mut audio {
+        if fast {
+            // As many as fit in the time of one, without sound.
+            let start = Instant::now();
+            while start.elapsed() < frame_time.mul_f64(0.8) {
+                c64.run_frame();
+            }
+            c64.memory.sid.take_samples();
+        } else if let Some(audio) = &mut audio {
             let mut samples = c64.memory.sid.take_samples();
             if muted {
                 samples.fill(0.0);
@@ -135,7 +159,8 @@ fn run() -> Result<(), String> {
             *pixel = PALETTE[color as usize];
         }
         message.draw(&mut pixels, &roms.roms.character);
-        let new_title = format!("{}{}", joystick.title(), session.title());
+        let speed = if fast { " [full speed]" } else { "" };
+        let new_title = format!("{}{}{speed}", joystick.title(), session.title());
         if new_title != title {
             title = new_title;
             window.set_title(&title);

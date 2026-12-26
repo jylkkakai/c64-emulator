@@ -7,6 +7,7 @@ use crate::drive::{Drive, SerialLines};
 use crate::keyboard::Keyboard;
 use crate::machine::TOD_PERIOD;
 use crate::sid::Sid;
+use crate::tape::Datasette;
 use crate::vic::{Vic, VicBus};
 use serde::{Deserialize, Serialize};
 
@@ -90,7 +91,8 @@ struct CpuPort {
 impl CpuPort {
     /// Pins with nothing attached: 3 is the cassette output, 6 and 7 aren't bonded out.
     const FLOATING: u8 = 0xC8;
-    /// LORAM, HIRAM and CHAREN have pull-ups, and so does cassette sense (no key pressed).
+    /// LORAM, HIRAM and CHAREN have pull-ups, and so does cassette sense, which a key on the
+    /// tape recorder pulls low.
     /// Bit 5, cassette motor, is pulled low instead.
     const PULLED_UP: u8 = 0x17;
     /// About a third of a second. Real chips vary a lot with temperature.
@@ -116,8 +118,12 @@ impl CpuPort {
         self.ddr = value;
     }
 
-    fn read_data(&self, now: u64) -> u8 {
+    /// `tape_key` tells whether a key on the tape recorder is down.
+    fn read_data(&self, now: u64, tape_key: bool) -> u8 {
         let mut inputs = Self::PULLED_UP;
+        if tape_key {
+            inputs &= !0x10;
+        }
         for (bit, &fades_at) in self.fades_at.iter().enumerate() {
             if now < fades_at {
                 inputs |= self.floating & 1 << bit;
@@ -145,6 +151,7 @@ pub struct Memory {
     pub sid: Sid,
     /// Disk drive with device number 8.
     pub drive: Option<Drive>,
+    pub datasette: Datasette,
     pub(crate) vic: Vic,
     pub(crate) cycle: u64,
     pub cartridge: Option<Cartridge>,
@@ -170,6 +177,7 @@ impl Memory {
             cia2: Cia::new(model, TOD_PERIOD),
             sid: Sid::new(),
             drive: None,
+            datasette: Datasette::default(),
             vic: Vic::new(),
             cycle: 0,
             cartridge,
@@ -199,6 +207,9 @@ impl Memory {
     /// Runs the chips, but not the CPU, for one cycle.
     pub(crate) fn tick_chips(&mut self, pc: u16) {
         self.update_light_pen();
+        if self.datasette.tick(self.tape_motor()) {
+            self.cia1.trigger_flag();
+        }
         self.cia1.tick();
         self.cia2.tick();
         self.sid.tick();
@@ -224,6 +235,16 @@ impl Memory {
             ultimax_rom,
             cpu_data: self.ram[pc as usize],
         });
+    }
+
+    /// Whether the computer has switched on the tape's motor.
+    pub fn tape_motor(&self) -> bool {
+        self.port.ddr & !self.port.data & 0x20 != 0
+    }
+
+    /// The level of the signal that a tape would record.
+    pub fn tape_output(&self) -> bool {
+        self.port.ddr & self.port.data & 0x08 != 0
     }
 
     /// The light pen input is the fire button line of joystick port 1.
@@ -348,7 +369,7 @@ impl Bus for Memory {
         match self.area(addr) {
             Area::Ram => match addr {
                 0 => self.port.ddr,
-                1 => self.port.read_data(self.cycle),
+                1 => self.port.read_data(self.cycle, self.datasette.is_playing()),
                 0x8000..=0x9FFF => {
                     let conflict = self
                         .cartridge

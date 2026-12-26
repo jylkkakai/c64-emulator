@@ -8,6 +8,7 @@ use c64_core::cpu::{Cpu, FLAG_I, Pins, Registers};
 use c64_core::drive::Disk;
 use c64_core::keyboard::joystick;
 use c64_core::machine::C64;
+use c64_core::tape::Tape;
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -29,7 +30,8 @@ C64 options, carried out in the order given:
   --new-cia          use the later 6526A chips
   --cartridge FILE   start with a .crt file plugged in
   --frames N         run N frames; 50 are about a second
-  --load FILE        wait for BASIC, then load a .prg or .d64/.g64 file and start it
+  --load FILE        wait for BASIC, then load a .prg, .t64, .tap or .d64/.g64
+                     file and start it
   --disk FILE        put a .d64/.g64 file in the drive
   --freeze           press the cartridge's freeze button
   --joystick SWITCHES  hold joystick 2 from now on: any of UDLRF, or - to let go
@@ -204,7 +206,14 @@ fn run_c64(args: Vec<String>, out: &mut impl Write) -> Result<(), String> {
             "--load" => {
                 let error = |e: String| format!("{value}: {e}");
                 let data = std::fs::read(&value).map_err(|e| error(e.to_string()))?;
-                if value.to_lowercase().ends_with("64") {
+                let name = value.to_lowercase();
+                if name.ends_with(".tap") {
+                    let tape = Tape::from_image(&data).map_err(error)?;
+                    c64.start_tape(tape).map_err(error)?;
+                } else if name.ends_with(".t64") {
+                    let prg = c64_files::prg_from_t64(&data).map_err(error)?;
+                    c64.start_prg(&prg).map_err(error)?;
+                } else if name.ends_with("64") {
                     let disk = Disk::from_image(&data).map_err(error)?;
                     c64.start_disk(disk).map_err(error)?;
                 } else {

@@ -132,3 +132,11 @@ all of them pass.
 - A new version of the emulator refuses saved states if the machine's internals changed.
 - A state doesn't include the disk. If a program writes to a disk after an older state was loaded,
   the drive may use its outdated notes about which blocks are free.
+
+## Known tape gaps
+
+- Tapes only play. Recording isn't supported.
+- The time the motor takes to start and stop is an estimate.
+- There is no public test suite for tapes. The test saves a program with the original KERNAL and
+  loads the recorded signal again. Fast loaders were only tried by hand, with six tapes from
+  Martin Piper's C64Public repository, which all worked.

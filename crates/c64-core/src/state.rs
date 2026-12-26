@@ -1,11 +1,12 @@
-//! Saves the whole machine and brings it back. ROMs, cartridge contents and disks are left out:
-//! the machine that loads a state needs the same ones, except that disks may have changed.
+//! Saves the whole machine and brings it back. ROMs, cartridge contents, disks and tapes are
+//! left out: the machine that loads a state needs the same ones, except that disks may have
+//! changed.
 
 use crate::machine::C64;
 
 const MAGIC: &[u8] = b"C64 STATE\n";
 /// Increase this whenever a type that is part of the machine's state changes.
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 const HEADER: usize = MAGIC.len() + 1 + 8;
 
 /// A 64-bit FNV-1a hash. It finds mistakes, not forgeries.
@@ -54,7 +55,7 @@ impl C64 {
         data
     }
 
-    /// Continues from a saved state. The disk stays in the drive. Returns the note. After an
+    /// Continues from a saved state. The disk and tape stay where they are. Returns the note. After an
     /// error the machine is unchanged.
     pub fn load_state(&mut self, data: &[u8]) -> Result<String, String> {
         if !data.starts_with(MAGIC) {
@@ -82,6 +83,7 @@ impl C64 {
         // The hash has made sure that both have a drive and a cartridge, or neither.
         std::mem::swap(&mut new.roms, &mut old.roms);
         new.sid.take_output(&mut old.sid);
+        new.datasette.take_media(&mut old.datasette);
         if let (Some(new), Some(old)) = (&mut new.drive, &mut old.drive) {
             new.take_media(old);
         }
