@@ -47,13 +47,17 @@ The title bar shows `[disk]` while the drive's light is on. What programs save g
 disk's file when you change disks or close the window. `.d64` files with error information and
 read-only files are write-protected, so make a file read-only if nothing should change it.
 
+To save on a new disk, press Alt+8. This creates an empty, formatted disk file next to the game,
+`disk1.d64` or the first free number after it, and puts it in the drive. Page Down then switches
+between it and the other disks.
+
 Some programs can use a second drive, with device number 9. Each `--drive9` adds a disk for it:
 
 ```
 cargo run --release -p c64-app -- --drive9 data.d64 program.d64
 ```
 
-Shift+Page Down changes the disk in drive 9. Leave the second drive out when you don't need it: as on
+Shift+Page Down changes the disk in drive 9, and Alt+9 creates a new one for it. Leave the second drive out when you don't need it: as on
 a real C64, some fast loaders only work with one drive.
 
 Tapes are `.tap` files. They load as slowly as on a real C64, so press Alt+W for full speed:
@@ -121,6 +125,7 @@ The keyboard is mapped by position, so SHIFT+2 types a quote, as on the C64. Spe
 | F11 | Sound off or on |
 | F12 | Reset the machine |
 | Alt+S, Alt+L | Save or load the machine's state (left Alt) |
+| Alt+8, Alt+9 | Put a new, empty disk in drive 8 or 9 |
 | Alt+M | Plug in a mouse, paddles, or neither |
 | Alt+W | Full speed without sound, or back to normal |
 | Alt+P | Play or stop the tape |

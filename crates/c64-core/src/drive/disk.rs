@@ -291,6 +291,34 @@ impl Disk {
     }
 }
 
+/// A .d64 file of an empty disk, as the drive would format it. The name has at most 16
+/// characters. Disks need different IDs, because the drive notices by them that a disk was changed.
+pub fn blank_d64(name: &str, id: [u8; 2]) -> Vec<u8> {
+    let blocks = |tracks: usize| (1..=tracks).map(sectors_on).sum::<usize>();
+    let mut data = vec![0; blocks(35) * SECTOR_SIZE];
+    let map = &mut data[blocks(17) * SECTOR_SIZE..][..2 * SECTOR_SIZE];
+    // The directory starts at track 18, sector 1. "A" is the disk format.
+    map[..3].copy_from_slice(&[18, 1, b'A']);
+    for track in 1..=35 {
+        let count = sectors_on(track);
+        // A set bit is a free sector. The map and the directory use two.
+        let (free, bits) = match track {
+            18 => (count - 2, (1u32 << count) - 4),
+            _ => (count, (1 << count) - 1),
+        };
+        map[track * 4] = free as u8;
+        map[track * 4 + 1..][..3].copy_from_slice(&bits.to_le_bytes()[..3]);
+    }
+    map[0x90..0xAB].fill(0xA0);
+    for (place, letter) in map[0x90..0xA0].iter_mut().zip(name.bytes()) {
+        *place = letter.to_ascii_uppercase();
+    }
+    map[0xA2..0xA4].copy_from_slice(&id);
+    map[0xA5..0xA7].copy_from_slice(b"2A");
+    map[SECTOR_SIZE + 1] = 0xFF;
+    data
+}
+
 fn encode(bytes: &mut Vec<u8>, data: &[u8]) {
     for group in data.chunks(4) {
         let bits = group.iter().fold(0u64, |bits, &byte| {

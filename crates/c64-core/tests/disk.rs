@@ -1,6 +1,6 @@
 //! Uses the disk drive from BASIC. Needs the original ROMs, including the drive's.
 
-use c64_core::drive::Disk;
+use c64_core::drive::{Disk, blank_d64};
 use c64_core::machine::{C64, Chips};
 use std::path::Path;
 
@@ -36,6 +36,12 @@ fn command(c64: &mut C64, text: &str, seconds: usize) -> String {
 fn format_save_and_load() {
     let Some(mut c64) = start() else { return };
     command(&mut c64, "open1,8,15,\"n:test disk,kj\":close1\n", 150);
+    // The drive formats disks the same way as we do.
+    let formatted = c64.memory.drives[0].disk().unwrap().to_image().unwrap();
+    let blank = blank_d64("test disk", *b"KJ");
+    assert_eq!(formatted.len(), blank.len());
+    let directory = 0x16500..0x16700;
+    assert_eq!(formatted[directory.clone()], blank[directory]);
     c64.type_text("10 print\"it works\"\n");
     command(&mut c64, "save\"hello\",8\n", 30);
 

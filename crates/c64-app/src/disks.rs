@@ -47,6 +47,16 @@ impl Disks {
         Ok(true)
     }
 
+    /// Puts a new file, which comes after the current one in the list, in the drive.
+    pub fn add(&mut self, file: PathBuf, drive: &mut Drive) -> Result<(), String> {
+        self.save(drive)?;
+        let place = (self.current + 1).min(self.files.len());
+        self.files.insert(place, file);
+        self.current = place;
+        drive.insert(self.load()?);
+        Ok(())
+    }
+
     /// Puts in the disk with this name without the drive noticing, for a state that was saved
     /// with it. Returns whether it is one of ours.
     pub fn change_to(&mut self, name: &str, drive: &mut Drive) -> Result<bool, String> {

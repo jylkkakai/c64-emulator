@@ -121,6 +121,11 @@ fn run() -> Result<(), String> {
                     results.push(session.wind_tape(Some(seconds)));
                 }
             }
+            for (key, index) in [(Key::Key8, 0), (Key::Key9, 1)] {
+                if pressed(key) {
+                    results.push(session.new_disk(&hardware, index));
+                }
+            }
             if pressed(Key::W) {
                 fast = !fast;
                 let text = if fast { "Full speed" } else { "Normal speed" };

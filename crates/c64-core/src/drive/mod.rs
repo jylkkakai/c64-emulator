@@ -6,7 +6,7 @@ mod via;
 
 use crate::bus::Bus;
 use crate::cpu::{Cpu, Pins};
-pub use disk::Disk;
+pub use disk::{Disk, blank_d64};
 use disk::{HALF_TRACKS, SYNC_BITS};
 use serde::{Deserialize, Serialize};
 use via::Via;

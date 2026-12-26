@@ -2,11 +2,13 @@
 
 use crate::disks::{Disks, replace};
 use c64_core::cartridge::Cartridge;
-use c64_core::drive::ROM_SIZE;
+use c64_core::drive::{ROM_SIZE, blank_d64};
 use c64_core::machine::{C64, Chips};
 use c64_core::memory::Roms;
 use c64_core::tape::Tape;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const NO_ROM: &str = "Disks need the drive's ROM, dos1541.bin";
 
@@ -61,6 +63,28 @@ fn name(file: &Path) -> String {
 
 fn read(file: &Path) -> Result<Vec<u8>, String> {
     std::fs::read(file).map_err(|e| format!("{}: {e}", name(file)))
+}
+
+/// Creates an empty disk with a name that isn't used yet, and returns its file.
+fn create_disk(folder: &Path) -> Result<PathBuf, String> {
+    let time = SystemTime::now().duration_since(UNIX_EPOCH);
+    let time = time.map_or(0, |time| time.as_millis());
+    // Two letters that differ from those of other disks.
+    let id = [time / 26 % 26, time % 26].map(|n| b'A' + n as u8);
+    for number in 1..1000 {
+        let file = folder.join(format!("disk{number}.d64"));
+        // This never overwrites a file.
+        let mut output = match std::fs::File::create_new(&file) {
+            Ok(output) => output,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("{}: {e}", name(&file))),
+        };
+        output
+            .write_all(&blank_d64(&format!("disk {number}"), id))
+            .map_err(|e| format!("{}: {e}", name(&file)))?;
+        return Ok(file);
+    }
+    Err("There are too many disks already".into())
 }
 
 fn check_disks(files: &[PathBuf]) -> Result<(), String> {
@@ -179,17 +203,30 @@ impl Session {
         files: &[PathBuf],
     ) -> Result<String, String> {
         check_disks(files)?;
-        let rom = hardware.drive.as_ref().ok_or(NO_ROM)?;
         let disks = Disks::new(files.to_vec());
         let disk = disks.load()?;
-        while self.c64.memory.drives.len() <= index {
-            self.c64.connect_drive(rom.clone());
-        }
+        self.connect_drive(hardware, index)?;
         let drive = &mut self.c64.memory.drives[index];
         self.disks[index].save(drive)?;
         drive.insert(disk);
         self.disks[index] = disks;
         Ok(self.disk_message(index))
+    }
+
+    fn connect_drive(&mut self, hardware: &Hardware, index: usize) -> Result<(), String> {
+        let rom = hardware.drive.as_ref().ok_or(NO_ROM)?;
+        while self.c64.memory.drives.len() <= index {
+            self.c64.connect_drive(rom.clone());
+        }
+        Ok(())
+    }
+
+    /// Creates an empty disk next to the game, and puts it in drive 8 (index 0) or 9 (index 1).
+    pub fn new_disk(&mut self, hardware: &Hardware, index: usize) -> Result<String, String> {
+        self.connect_drive(hardware, index)?;
+        let file = create_disk(self.state.parent().unwrap_or(Path::new("")))?;
+        self.disks[index].add(file, &mut self.c64.memory.drives[index])?;
+        Ok(format!("New {}", self.disk_message(index).to_lowercase()))
     }
 
     fn disk_message(&self, index: usize) -> String {
@@ -369,5 +406,25 @@ impl Session {
             "" => format!("{light_8}{drive_9}"),
             media => format!(" - {media}{light_8}{tape}{drive_9}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use c64_core::drive::Disk;
+
+    #[test]
+    fn new_disks_never_replace_files() {
+        let folder = std::env::temp_dir().join(format!("c64-new-disk-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("disk1.d64"), "precious").unwrap();
+        let created = [create_disk(&folder), create_disk(&folder)].map(Result::unwrap);
+        let contents = created.each_ref().map(|file| std::fs::read(file).unwrap());
+        let old = std::fs::read(folder.join("disk1.d64")).unwrap();
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(created.map(|file| name(&file)), ["disk2.d64", "disk3.d64"]);
+        assert_eq!(old, b"precious");
+        assert!(contents.iter().all(|data| Disk::from_image(data).is_ok()));
     }
 }
