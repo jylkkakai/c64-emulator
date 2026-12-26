@@ -1,7 +1,10 @@
 # VICE CIA tests: folder, program, kind, cycle limit, options. From testbench/c64-testlist.in.
 CIA-AcountsB,cia-b-counts-a.prg,exitcode,100000000
+CIA-AcountsB,cia-b-counts-a_ntsc.prg,exitcode,100000000,ntsc
 CIA-AcountsB,cmp-b-counts-a-new.prg,exitcode,100000000,cia-new
+CIA-AcountsB,cmp-b-counts-a-new_ntsc.prg,exitcode,100000000,cia-new+ntsc
 CIA-AcountsB,cmp-b-counts-a-old.prg,exitcode,100000000
+CIA-AcountsB,cmp-b-counts-a-old_ntsc.prg,exitcode,100000000,ntsc
 cia-timer,cia-timer-newcias.prg,exitcode,200000000,cia-new
 cia-timer,cia-timer-oldcias.prg,exitcode,200000000
 ciavarious,cia1.prg,exitcode,10000000
@@ -153,5 +156,6 @@ tod,hzsync5.prg,exitcode,100000000
 tod,hzsync6.prg,exitcode,100000000
 tod,powerup.prg,exitcode,100000000
 tod,read-latch.prg,exitcode,100000000
+tod,stability-ntsc.prg,exitcode,41000000,ntsc
 tod,stability.prg,exitcode,40000000
 tod,write-stop.prg,exitcode,100000000

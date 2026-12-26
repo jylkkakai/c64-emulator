@@ -1,6 +1,5 @@
 //! Converts one value per clock cycle to an audio sample rate.
 
-use crate::machine::CLOCK_HZ;
 use std::f64::consts::PI;
 
 /// Length of the low-pass filter in clock cycles, a multiple of [`LANES`].
@@ -21,10 +20,10 @@ pub(super) struct Resampler {
 }
 
 impl Resampler {
-    pub(super) fn new(sample_rate: f64) -> Self {
+    pub(super) fn new(sample_rate: f64, clock_hz: u32) -> Self {
         // A windowed sinc that is half as strong at the cutoff frequency. What folds back from
         // above half the sample rate then lands above most people's hearing.
-        let cutoff = (sample_rate * 0.42).min(20_000.0) / CLOCK_HZ as f64;
+        let cutoff = (sample_rate * 0.42).min(20_000.0) / clock_hz as f64;
         let mut filter: Vec<f64> = (0..LENGTH)
             .map(|i| {
                 let x = i as f64 - (LENGTH - 1) as f64 / 2.0;
@@ -39,15 +38,15 @@ impl Resampler {
             filter: filter.into_iter().map(|value| value as f32).collect(),
             history: vec![0.0; LENGTH * 2],
             position: 0,
-            step: sample_rate / CLOCK_HZ as f64,
+            step: sample_rate / clock_hz as f64,
             phase: 0.0,
             previous: 0.0,
             samples: Vec::new(),
         }
     }
 
-    pub(super) fn set_rate(&mut self, sample_rate: f64) {
-        self.step = sample_rate / CLOCK_HZ as f64;
+    pub(super) fn set_rate(&mut self, sample_rate: f64, clock_hz: u32) {
+        self.step = sample_rate / clock_hz as f64;
     }
 
     pub(super) fn push(&mut self, value: f32) {

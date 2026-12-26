@@ -1,7 +1,7 @@
 # C64 emulator
 
-A Commodore 64 emulator in Rust, stepped one clock cycle at a time. It models a PAL
-machine, either the original C64 or the later C64C.
+A Commodore 64 emulator in Rust, stepped one clock cycle at a time. It models the
+original C64 and the later C64C, both the European (PAL) and the North American (NTSC) machine.
 
 **Status:** in development. It boots to BASIC, loads `.prg` files, disks, tapes and cartridges, and
 runs games with sound and a joystick on the keyboard. See the [plan](docs/PLAN.md) for the phases,
@@ -90,6 +90,10 @@ cargo run --release -p c64-app -- --c64c game.d64
 You will mostly hear it: the filter is cleaner, and sampled speech and drums that use the volume
 register are very quiet, as on the real one. A saved state brings its own chips with it.
 
+Add `--ntsc` for a North American machine, for programs made for that market. It draws 60 pictures a
+second instead of 50, so European games run a fifth too fast on it, and some won't work at all. It can be
+combined with `--c64c`.
+
 The keyboard is mapped by position, so SHIFT+2 types a quote, as on the C64. Special keys:
 
 | PC | C64 |
@@ -153,7 +157,7 @@ The tests use:
 - [Klaus Dormann's 6502 functional test](https://github.com/Klaus2m5/6502_65C02_functional_tests)
 - Wolfgang Lorenz's C64 Emulator Test Suite, from the
   [VICE](https://vice-emu.sourceforge.io) project
-- 704 programs from VICE's test bench: 200 for the VIC-II, 165 for the SID, 156 for the CIA, 72
+- 797 programs from VICE's test bench: 288 for the VIC-II, 165 for the SID, 160 for the CIA, 73
   for the CPU, 46 for the disk drive, 39 for interrupts and 26 for cartridges. The ones that don't
   pass yet are listed in the `-failing.txt` files in `crates/c64-core/tests`.
 

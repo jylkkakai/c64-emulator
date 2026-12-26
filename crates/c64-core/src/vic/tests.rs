@@ -10,7 +10,11 @@ struct Setup {
 impl Setup {
     /// Text screen at $0400 filled with character 1, whose rows are $80 to $87.
     fn new(control1: u8, control2: u8) -> Self {
-        let mut vic = Vic::new(VicModel::Mos6569);
+        Self::with(VicModel::Mos6569, control1, control2)
+    }
+
+    fn with(model: VicModel, control1: u8, control2: u8) -> Self {
+        let mut vic = Vic::new(model);
         vic.write(0x11, control1);
         vic.write(0x16, control2);
         vic.write(0x18, 0x14);
@@ -60,15 +64,51 @@ const TOP: usize = 35;
 
 #[test]
 fn frame_length() {
-    let mut s = Setup::new(0x1B, 0x08);
-    s.frames(1);
-    let mut cycles = 0;
-    let end = s.vic.frames() + 1;
-    while s.vic.frames() < end {
-        s.tick();
-        cycles += 1;
+    for (model, expected) in [
+        (VicModel::Mos6569, 63 * 312),
+        (VicModel::Mos6567R8, 65 * 263),
+        (VicModel::Mos6567R56A, 64 * 262),
+    ] {
+        let mut s = Setup::with(model, 0x1B, 0x08);
+        s.frames(1);
+        let mut cycles = 0;
+        let end = s.vic.frames() + 1;
+        while s.vic.frames() < end {
+            s.tick();
+            cycles += 1;
+        }
+        assert_eq!(cycles, expected, "{model:?}");
     }
-    assert_eq!(cycles, 63 * 312);
+}
+
+/// Its last lines come after the raster counter has started over.
+#[test]
+fn ntsc_picture_is_complete() {
+    let mut s = Setup::with(VicModel::Mos8562, 0x1B, 0x08);
+    s.frames(2);
+    assert_eq!(s.vic.frame().len(), FRAME_WIDTH * 247);
+    for (y, color) in [(0, 14), (22, 14), (23, 1), (222, 1), (223, 14), (246, 14)] {
+        assert_eq!(s.pixel(LEFT, y), color, "line {y}");
+    }
+}
+
+/// The 65-cycle line is longer than the range of sprite coordinates.
+#[test]
+fn ntsc_lines_repeat_coordinates() {
+    let timing = VicModel::Mos6567R8.timing();
+    let x: Vec<u16> = (1..=65)
+        .flat_map(|cycle| (0..8).map(move |pixel| timing.beam_x(cycle, pixel)))
+        .collect();
+    assert_eq!(x[16 * 8], 24);
+    for coordinate in 0..0x200 {
+        let count = x.iter().filter(|&&x| x == coordinate).count();
+        let expected = if (0x180..0x184).contains(&coordinate) {
+            3
+        } else {
+            1
+        };
+        assert_eq!(count, expected, "{coordinate:X}");
+    }
 }
 
 #[test]

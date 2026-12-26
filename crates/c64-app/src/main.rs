@@ -9,8 +9,8 @@ mod native;
 mod session;
 
 use audio::Audio;
-use c64_core::machine::{CLOCK_HZ, CYCLES_PER_LINE, Chips, LINES};
-use c64_core::video::{FRAME_HEIGHT, FRAME_WIDTH, PALETTE};
+use c64_core::machine::Chips;
+use c64_core::video::{FRAME_WIDTH, PALETTE};
 use joystick::Joystick;
 use message::Message;
 use minifb::{Key, KeyRepeat, ScaleMode, Window, WindowOptions};
@@ -20,20 +20,25 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "Usage: c64 [--c64c] [--roms FOLDER] [CARTRIDGE.crt] [FILE.prg | .t64 | .tap | .d64 | .g64 ...]";
+const USAGE: &str = "Usage: c64 [--c64c] [--ntsc] [--roms FOLDER] [CARTRIDGE.crt] [FILE.prg | .t64 | .tap | .d64 | .g64 ...]";
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let mut chips = Chips::C64;
+    let mut ntsc = false;
     let mut folder = c64_files::default_rom_folder();
     let mut files = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--c64c" => chips = Chips::C64C,
+            "--ntsc" => ntsc = true,
             "--roms" => folder = PathBuf::from(args.next().ok_or(USAGE)?),
             option if option.starts_with('-') => return Err(USAGE.into()),
             file => files.push(PathBuf::from(file)),
         }
+    }
+    if ntsc {
+        chips = chips.ntsc();
     }
     let hardware = Hardware {
         chips,
@@ -64,16 +69,15 @@ fn run() -> Result<(), String> {
         scale_mode: ScaleMode::AspectRatioStretch,
         ..WindowOptions::default()
     };
-    let mut window = Window::new("C64", FRAME_WIDTH * 2, FRAME_HEIGHT * 2, options)
-        .map_err(|e| e.to_string())?;
+    let height = chips.timing().frame_height;
+    let mut window =
+        Window::new("C64", FRAME_WIDTH * 2, height * 2, options).map_err(|e| e.to_string())?;
     window.set_target_fps(0);
     let mut native = Native::new(&window);
     let mut message = Message::default();
 
-    let frame_time =
-        Duration::from_secs_f64(CYCLES_PER_LINE as f64 * LINES as f64 / CLOCK_HZ as f64);
     let mut next_frame = Instant::now();
-    let mut pixels = vec![0; FRAME_WIDTH * FRAME_HEIGHT];
+    let mut pixels = Vec::new();
     let mut title = String::new();
     while window.is_open() {
         let mut results = Vec::new();
@@ -142,6 +146,10 @@ fn run() -> Result<(), String> {
             .set_joystick(joystick.port, joystick.switches(&window));
         c64.memory.keyboard.set_joystick(3 - joystick.port, 0);
         muted ^= window.is_key_pressed(Key::F11, KeyRepeat::No);
+        // A loaded state can come from a machine with another television standard.
+        let timing = c64.chips().timing();
+        let frame_cycles = timing.cycles_per_line as f64 * timing.lines as f64;
+        let frame_time = Duration::from_secs_f64(frame_cycles / timing.clock_hz as f64);
         c64.run_frame();
         if fast {
             // As many as fit in the time of one, without sound.
@@ -157,9 +165,8 @@ fn run() -> Result<(), String> {
             }
             c64.memory.sid.set_sample_rate(audio.play(&samples));
         }
-        for (pixel, &color) in pixels.iter_mut().zip(c64.frame()) {
-            *pixel = PALETTE[color as usize];
-        }
+        pixels.clear();
+        pixels.extend(c64.frame().iter().map(|&color| PALETTE[color as usize]));
         message.draw(&mut pixels, &hardware.roms.character);
         let speed = if fast { " [full speed]" } else { "" };
         let new_title = format!("{}{}{speed}", joystick.title(), session.title());
@@ -168,7 +175,7 @@ fn run() -> Result<(), String> {
             window.set_title(&title);
         }
         window
-            .update_with_buffer(&pixels, FRAME_WIDTH, FRAME_HEIGHT)
+            .update_with_buffer(&pixels, FRAME_WIDTH, timing.frame_height)
             .map_err(|e| e.to_string())?;
 
         next_frame += frame_time;

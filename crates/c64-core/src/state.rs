@@ -6,7 +6,7 @@ use crate::machine::C64;
 
 const MAGIC: &[u8] = b"C64 STATE\n";
 /// Increase this whenever a type that is part of the machine's state changes.
-const VERSION: u8 = 3;
+const VERSION: u8 = 4;
 const HEADER: usize = MAGIC.len() + 1 + 8;
 
 /// A 64-bit FNV-1a hash. It finds mistakes, not forgeries.

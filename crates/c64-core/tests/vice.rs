@@ -40,24 +40,26 @@ fn read_tests(list: &str, folder: &Path) -> Vec<Test> {
         .map(|line| {
             let fields: Vec<&str> = line.split(',').collect();
             let folder = folder.join(fields[0]);
-            // The last field is a disk image, a cartridge or the newer version of a chip.
+            // The last field is a disk image, a cartridge or the versions of the chips.
             let option = fields.get(4).copied();
             let is_cartridge = |file: &&str| file.ends_with(".crt");
             let cartridge = [fields[1]].into_iter().chain(option).find(is_cartridge);
-            let disk = option.filter(|option| !option.ends_with("-new") && !is_cartridge(option));
+            let disk = option.filter(|option| option.contains('.') && !is_cartridge(option));
             let mut chips = Chips::C64;
-            match option {
-                Some("cia-new") => chips.cia = CiaModel::Mos6526A,
-                Some("vicii-new") => chips.vic = VicModel::Mos8565,
-                Some("sid-new") => chips.sid = SidModel::Mos8580,
-                _ => {}
+            for option in option.unwrap_or_default().split('+') {
+                match option {
+                    "cia-new" => chips.cia = CiaModel::Mos6526A,
+                    "vicii-new" => chips.vic = VicModel::Mos8565,
+                    "sid-new" => chips.sid = SidModel::Mos8580,
+                    "ntsc" => chips = chips.ntsc(),
+                    "ntsc-old" => chips.vic = VicModel::Mos6567R56A,
+                    _ => {}
+                }
             }
             // Many pictures were made with an old and a new chip.
-            let picture = match fields[2] {
-                "screenshot" => Some(format!("{}.png", fields[1])),
-                "screenshot-8565" => Some(format!("{}-8565.png", fields[1])),
-                _ => None,
-            };
+            let picture = fields[2]
+                .strip_prefix("screenshot")
+                .map(|chip| format!("{}{chip}.png", fields[1]));
             Test {
                 name: match option {
                     Some(option) => format!("{}/{} with {option}", fields[0], fields[1]),
@@ -164,6 +166,9 @@ fn run(
         c64_files::save_png(&folder.join(format!("{name}.png")), c64.frame()).unwrap();
     }
     let expected = read_reference(reference);
+    if expected.len() != c64.frame().len() {
+        return Err("the picture has another size".into());
+    }
     let different: Vec<usize> = (0..expected.len())
         .filter(|&i| expected[i] != c64.frame()[i])
         .collect();

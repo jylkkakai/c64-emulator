@@ -5,7 +5,7 @@ use crate::cartridge::{Cartridge, IoPage};
 use crate::cia::Cia;
 use crate::drive::{Drive, SerialLines};
 use crate::keyboard::Keyboard;
-use crate::machine::{Chips, TOD_PERIOD};
+use crate::machine::Chips;
 use crate::sid::Sid;
 use crate::tape::Datasette;
 use crate::vic::{Vic, VicBus};
@@ -167,15 +167,22 @@ pub struct Memory {
     pub debug_register: Option<u8>,
 }
 
+fn cias(chips: Chips) -> [Cia; 2] {
+    let timing = chips.timing();
+    let mains_period = timing.clock_hz / timing.mains_hz;
+    [(); 2].map(|()| Cia::new(chips.cia, mains_period))
+}
+
 impl Memory {
     pub(crate) fn new(roms: Roms, cartridge: Option<Cartridge>, chips: Chips) -> Self {
+        let [cia1, cia2] = cias(chips);
         Memory {
             ram: Box::new([0; 0x10000]),
             keyboard: Keyboard::default(),
             restore_key: false,
-            cia1: Cia::new(chips.cia, TOD_PERIOD),
-            cia2: Cia::new(chips.cia, TOD_PERIOD),
-            sid: Sid::new(chips.sid),
+            cia1,
+            cia2,
+            sid: Sid::new(chips.sid, chips.timing().clock_hz),
             drive: None,
             datasette: Datasette::default(),
             vic: Vic::new(chips.vic),
@@ -191,8 +198,7 @@ impl Memory {
 
     /// The RESET line: RAM keeps its contents, everything else starts over.
     pub(crate) fn reset(&mut self, chips: Chips) {
-        self.cia1 = Cia::new(chips.cia, TOD_PERIOD);
-        self.cia2 = Cia::new(chips.cia, TOD_PERIOD);
+        [self.cia1, self.cia2] = cias(chips);
         self.sid.reset();
         if let Some(drive) = &mut self.drive {
             drive.reset();

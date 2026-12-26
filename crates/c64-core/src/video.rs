@@ -1,8 +1,7 @@
 //! Facts about the picture that programs outside the core need.
 
-/// Visible part of the PAL picture: the 320x200 display with its borders.
+/// Width of the picture: the display with its borders. The height depends on the machine.
 pub const FRAME_WIDTH: usize = 384;
-pub const FRAME_HEIGHT: usize = 272;
 
 /// The 16 colours as 0xRRGGBB, from Philip Timmermann's ("Pepto") measurements.
 pub const PALETTE: [u32; 16] = [

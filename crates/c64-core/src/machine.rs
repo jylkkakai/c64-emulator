@@ -9,15 +9,8 @@ use crate::keyboard::Key;
 use crate::memory::{Memory, Roms};
 use crate::sid::SidModel;
 use crate::tape::Tape;
-use crate::vic::VicModel;
+use crate::vic::{Timing, VicModel};
 use serde::{Deserialize, Serialize};
-
-// PAL timing.
-pub const CLOCK_HZ: u32 = 985_248;
-pub const CYCLES_PER_LINE: u8 = 63;
-pub const LINES: u16 = 312;
-/// Clock cycles per 50 Hz mains cycle, which drives the CIAs' time-of-day clocks.
-pub(crate) const TOD_PERIOD: u32 = CLOCK_HZ / 50;
 
 /// Where BASIC programs are loaded.
 const BASIC_START: u16 = 0x0801;
@@ -38,7 +31,7 @@ pub struct Chips {
 }
 
 impl Chips {
-    /// The original C64.
+    /// The original C64, for Europe (PAL).
     pub const C64: Chips = Chips {
         cia: CiaModel::Mos6526,
         vic: VicModel::Mos6569,
@@ -50,6 +43,20 @@ impl Chips {
         vic: VicModel::Mos8565,
         sid: SidModel::Mos8580,
     };
+
+    /// The same machine for North America (NTSC).
+    pub fn ntsc(mut self) -> Self {
+        self.vic = match self.vic {
+            VicModel::Mos6569 => VicModel::Mos6567R8,
+            VicModel::Mos8565 => VicModel::Mos8562,
+            ntsc => ntsc,
+        };
+        self
+    }
+
+    pub fn timing(self) -> &'static Timing {
+        self.vic.timing()
+    }
 }
 
 impl C64 {
@@ -68,7 +75,11 @@ impl C64 {
 
     /// Connects a 1541 as device 8.
     pub fn connect_drive(&mut self, rom: Box<[u8; ROM_SIZE]>) {
-        self.memory.drive = Some(Drive::new(rom));
+        self.memory.drive = Some(Drive::new(rom, self.chips.timing().clock_hz));
+    }
+
+    pub fn chips(&self) -> Chips {
+        self.chips
     }
 
     /// Cycles run since power-on.

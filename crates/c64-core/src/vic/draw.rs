@@ -5,11 +5,10 @@ use super::{
     BMM, CONTROL_1, CONTROL_2, CSEL, ECM, MCM, SPRITE_EXPAND_X, SPRITE_MULTICOLOR, SPRITE_PRIORITY,
     Vic, VicModel,
 };
-use crate::video::{FRAME_HEIGHT, FRAME_WIDTH};
+use crate::video::FRAME_WIDTH;
 use serde::{Deserialize, Serialize};
 
-/// First raster line and cycle inside the visible frame.
-const FRAME_TOP: u16 = 16;
+/// First cycle inside the visible frame.
 const FRAME_LEFT: u8 = 13;
 
 /// Colours are 0-15, or this plus the number of the register ($D020-$D02E) that holds them.
@@ -21,11 +20,6 @@ const SPRITE_COLOR_2: u8 = 0x26;
 const SPRITE_COLOR: u8 = 0x27;
 
 const LIGHT_GREY: u8 = 15;
-
-/// X coordinate of the first pixel of a cycle, as sprites count it.
-pub(super) fn beam_x(cycle: u8) -> u16 {
-    (0x190 + 8 * (cycle as u16 - 1)) % 504
-}
 
 /// Eight pixels with the character code and colour that belong to them.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
@@ -81,7 +75,10 @@ pub(super) struct Pixels {
 impl Vic {
     /// Makes eight pixels. They belong to the previous cycle.
     pub(super) fn draw(&mut self) {
-        let cycle = if self.cycle == 1 { 63 } else { self.cycle - 1 };
+        let cycle = match self.cycle {
+            1 => self.model.timing().cycles_per_line,
+            cycle => cycle - 1,
+        };
         let mut colors = [0; 8];
         let mut foreground = 0u8;
         self.draw_graphics(&mut colors, &mut foreground);
@@ -95,7 +92,7 @@ impl Vic {
         let multicolor = self.registers[CONTROL_2] & MCM != 0;
         let p = &mut self.pixels;
         let old_mode_1 = p.mode_1;
-        let late = self.model == VicModel::Mos8565;
+        let late = self.model.is_new();
         if late {
             p.mode_1 = std::mem::replace(&mut p.next_mode_1, control_1);
         }
@@ -171,7 +168,11 @@ impl Vic {
             if p.pixel & 2 != 0 {
                 *foreground |= 0x80 >> i;
             }
-            if late && i == 0 && old_mode_1 & ECM != 0 && (p.pixel & 2 == 0 || p.x_scroll != 0) {
+            if self.model == VicModel::Mos8565
+                && i == 0
+                && old_mode_1 & ECM != 0
+                && (p.pixel & 2 == 0 || p.x_scroll != 0)
+            {
                 // This part of a change arrives one pixel later.
                 let new = p.mode_1;
                 p.mode_1 |= old_mode_1;
@@ -205,9 +206,11 @@ impl Vic {
     }
 
     fn draw_sprites(&mut self, cycle: u8, colors: &mut [u8; 8], foreground: u8) {
-        let x = beam_x(cycle);
+        let timing = self.model.timing();
+        let x = [timing.beam_x(cycle, 0), timing.beam_x(cycle, 4)];
         // Which sprite, if any, had data read in the cycle being drawn.
-        let slot = (cycle + 63 - 58) % 63;
+        let first_cycle = timing.sprite_cycle;
+        let slot = (cycle + timing.cycles_per_line - first_cycle) % timing.cycles_per_line;
         let sprite = if slot < 16 { 1u8 << (slot / 2) } else { 0 };
         let first = if slot.is_multiple_of(2) { sprite } else { 0 };
         let second = if slot % 2 == 1 { sprite } else { 0 };
@@ -221,7 +224,7 @@ impl Vic {
             return;
         }
         let mut collisions = (0, 0);
-        let late = self.model == VicModel::Mos8565;
+        let late = self.model.is_new();
 
         for (i, color) in colors.iter_mut().enumerate() {
             let p = &mut self.pixels;
@@ -232,7 +235,7 @@ impl Vic {
                     if !late {
                         p.active &= !second;
                     }
-                    if cycle == 58 {
+                    if cycle == first_cycle {
                         p.pending = self.sprites_shown;
                     }
                 }
@@ -271,7 +274,7 @@ impl Vic {
             }
             // On the newer chip a pair of bits is cut short if it starts just before the data access.
             let cut_short = if late && i == 2 { first } else { 0 };
-            let visible = p.sprite_pixels(x + i as u16, cut_short);
+            let visible = p.sprite_pixels(x[i / 4] + i as u16 % 4, cut_short);
             if visible == 0 {
                 continue;
             }
@@ -328,13 +331,18 @@ impl Vic {
         current.copy_from_slice(&self.registers[0x20..0x2F]);
         let mut old = std::mem::replace(&mut self.pixels.old_colors, current);
         let written = self.pixels.written_color.take();
-        if let (VicModel::Mos8565, Some(register)) = (self.model, written) {
+        if let (true, Some(register)) = (self.model.is_new(), written) {
             old[register as usize] = LIGHT_GREY;
         }
 
-        let row = self.raster.wrapping_sub(FRAME_TOP) as usize;
+        let timing = self.model.timing();
+        let row = if self.raster < timing.frame_end() {
+            self.raster + timing.lines - timing.frame_top
+        } else {
+            self.raster.wrapping_sub(timing.frame_top)
+        } as usize;
         let column = cycle.wrapping_sub(FRAME_LEFT) as usize * 8;
-        if row >= FRAME_HEIGHT || column >= FRAME_WIDTH {
+        if row >= timing.frame_height || column >= FRAME_WIDTH {
             return;
         }
         for (i, pixel) in pixels.iter_mut().enumerate() {

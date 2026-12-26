@@ -1,16 +1,17 @@
-//! MOS 6569 (PAL VIC-II), stepped by clock cycle.
+//! The VIC-II video chip, stepped by clock cycle.
 //!
 //! Timing follows Christian Bauer's "The MOS 6567/6569 video controller (VIC-II)", and cycles in
-//! a line are numbered 1-63 as there. Details below the cycle level are checked against the VICE
+//! a line are numbered from 1 as there. Details below the cycle level are checked against the VICE
 //! project's test programs. This file has the registers and memory access; `draw` makes pixels.
 
 mod draw;
+mod model;
 #[cfg(test)]
 mod tests;
 
-use crate::machine::{CYCLES_PER_LINE, LINES};
-use crate::video::{FRAME_HEIGHT, FRAME_WIDTH};
+use crate::video::FRAME_WIDTH;
 use draw::Pixels;
+pub use model::{Timing, VicModel};
 use serde::{Deserialize, Serialize};
 
 const FIRST_BADLINE: u16 = 0x30;
@@ -93,22 +94,13 @@ impl Sprite {
     }
 }
 
-/// Versions of the PAL chip.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
-pub enum VicModel {
-    /// In the original C64.
-    Mos6569,
-    /// In the C64C.
-    Mos8565,
-}
-
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Vic {
     model: VicModel,
     #[serde(with = "crate::state::bytes")]
     registers: [u8; 0x40],
     raster: u16,
-    /// 1-63.
+    /// Counts from 1.
     cycle: u8,
     /// The raster counter resets to 0 one cycle later than it otherwise counts.
     wrapping: bool,
@@ -167,6 +159,7 @@ pub(crate) struct Vic {
 
 impl Vic {
     pub(crate) fn new(model: VicModel) -> Self {
+        let size = FRAME_WIDTH * model.timing().frame_height;
         Vic {
             model,
             registers: [0; 0x40],
@@ -205,8 +198,8 @@ impl Vic {
             light_pen_edge: false,
             light_pen: (0, 0),
             pixels: Pixels::default(),
-            drawing: vec![0; FRAME_WIDTH * FRAME_HEIGHT],
-            finished: vec![0; FRAME_WIDTH * FRAME_HEIGHT],
+            drawing: vec![0; size],
+            finished: vec![0; size],
             frames: 0,
         }
     }
@@ -327,12 +320,10 @@ impl Vic {
         }
         self.light_pen_triggered = true;
         // The chip ignores the light pen in the last line, except in its first cycle.
-        if self.raster != LINES - 1 || self.cycle == 1 && !self.wrapping {
-            let delay = match self.model {
-                VicModel::Mos6569 => 4,
-                VicModel::Mos8565 => 2,
-            };
-            let x = draw::beam_x(self.cycle) + delay;
+        let timing = self.model.timing();
+        if self.raster != timing.lines - 1 || self.cycle == 1 && !self.wrapping {
+            let delay = if self.model.is_new() { 2 } else { 4 };
+            let x = timing.beam_x(self.cycle, 0) + delay;
             self.light_pen = ((x / 2) as u8, self.raster as u8);
             self.irq_flags |= IRQ_LIGHT_PEN;
         }
@@ -363,10 +354,11 @@ impl Vic {
     }
 
     fn advance_beam(&mut self) {
+        let timing = self.model.timing();
         self.cycle += 1;
-        if self.cycle > CYCLES_PER_LINE {
+        if self.cycle > timing.cycles_per_line {
             self.cycle = 1;
-            if self.raster == LINES - 1 {
+            if self.raster == timing.lines - 1 {
                 self.wrapping = true;
             } else {
                 self.raster += 1;
@@ -377,8 +369,11 @@ impl Vic {
             self.vc_base = 0;
             self.refresh = 0xFF;
             self.badlines_allowed = false;
-            std::mem::swap(&mut self.drawing, &mut self.finished);
-            self.frames += 1;
+            if timing.frame_end() == 0 {
+                self.finish_frame();
+            }
+        } else if self.cycle == 2 && self.raster > 0 && self.raster == timing.frame_end() {
+            self.finish_frame();
         }
         if self.cycle == 2 && self.raster == 0 && !self.wrapping {
             self.light_pen_triggered = false;
@@ -393,10 +388,24 @@ impl Vic {
         self.compare_raster();
     }
 
+    /// Cycles since another one, in this line or the one before.
+    fn since(&self, cycle: u8) -> u8 {
+        if self.cycle >= cycle {
+            self.cycle - cycle
+        } else {
+            self.cycle + self.model.timing().cycles_per_line - cycle
+        }
+    }
+
+    fn finish_frame(&mut self) {
+        std::mem::swap(&mut self.drawing, &mut self.finished);
+        self.frames += 1;
+    }
+
     /// The sprite whose data is read in this cycle, and whether it is the second of its two
-    /// cycles. Sprite 0 starts in cycle 58, and sprites 3-7 fall in the next line.
+    /// cycles. Sprites 3-7 fall in the next line.
     fn sprite_slot(&self) -> Option<(usize, bool)> {
-        let offset = (self.cycle + CYCLES_PER_LINE - 58) % CYCLES_PER_LINE;
+        let offset = self.since(self.model.timing().sprite_cycle);
         (offset < 16).then_some((offset as usize / 2, offset % 2 == 1))
     }
 
@@ -423,16 +432,18 @@ impl Vic {
             }
             16..=55 => {
                 let control_1 = self.registers[CONTROL_1];
-                let control_1 = match self.model {
-                    VicModel::Mos6569 => control_1,
-                    VicModel::Mos8565 => self.old_control_1,
+                let control_1 = if self.model.is_new() {
+                    self.old_control_1
+                } else {
+                    control_1
                 };
                 let mut addr = self.pattern_address(control_1);
                 // In the cycle after a mode ends, some address lines still have their old state.
                 // RAM latches them early in the cycle, and the ROM follows them to the end.
-                let ending = match self.model {
-                    VicModel::Mos6569 => self.old_control_1 & !control_1,
-                    VicModel::Mos8565 => 0,
+                let ending = if self.model.is_new() {
+                    0
+                } else {
+                    self.old_control_1 & !control_1
                 };
                 let rom = bus.is_character_rom(addr);
                 if ending & BMM != 0 {
@@ -557,7 +568,10 @@ impl Vic {
         }
         self.collisions_cleared = std::mem::take(&mut self.collisions_read);
 
-        if !matches!(self.cycle, 16 | 55 | 56 | 58) {
+        let timing = self.model.timing();
+        // The chip checks in two cycles which sprites need data.
+        let checks = timing.sprite_cycle - 3..=timing.sprite_cycle - 2;
+        if self.cycle != 16 && !(55..=timing.show_cycle).contains(&self.cycle) {
             return;
         }
         let line = self.raster as u8;
@@ -567,32 +581,27 @@ impl Vic {
             let bit = 1 << n;
             let matches = enabled & bit != 0 && self.registers[n * 2 + 1] == line;
             let sprite = &mut self.sprites[n];
-            match self.cycle {
-                16 if sprite.advance => {
-                    sprite.mc_base = sprite.mc;
-                    if sprite.mc_base == 63 {
-                        sprite.dma = false;
-                    }
+            if self.cycle == 16 && sprite.advance {
+                sprite.mc_base = sprite.mc;
+                if sprite.mc_base == 63 {
+                    sprite.dma = false;
                 }
-                55 | 56 => {
-                    if self.cycle == 56 && sprite.dma && expanded & bit != 0 {
-                        sprite.advance = !sprite.advance;
-                    }
-                    if matches && !sprite.dma {
-                        sprite.dma = true;
-                        sprite.mc_base = 0;
-                        sprite.advance = true;
-                    }
+            }
+            if checks.contains(&self.cycle) && matches && !sprite.dma {
+                sprite.dma = true;
+                sprite.mc_base = 0;
+                sprite.advance = true;
+            }
+            if self.cycle == 56 && sprite.dma && expanded & bit != 0 {
+                sprite.advance = !sprite.advance;
+            }
+            if self.cycle == timing.show_cycle {
+                sprite.mc = sprite.mc_base;
+                if !sprite.dma {
+                    self.sprites_shown &= !bit;
+                } else if matches {
+                    self.sprites_shown |= bit;
                 }
-                58 => {
-                    sprite.mc = sprite.mc_base;
-                    if !sprite.dma {
-                        self.sprites_shown &= !bit;
-                    } else if matches {
-                        self.sprites_shown |= bit;
-                    }
-                }
-                _ => {}
             }
         }
     }
@@ -641,7 +650,7 @@ impl Vic {
     fn update_ba(&mut self) {
         let characters = self.badline && (12..=54).contains(&self.cycle);
         // Each sprite needs the bus from three cycles before its two cycles.
-        let since_first = (self.cycle + CYCLES_PER_LINE - 55) % CYCLES_PER_LINE;
+        let since_first = self.since(self.model.timing().sprite_cycle - 3);
         let sprites = since_first < 19
             && self
                 .sprites

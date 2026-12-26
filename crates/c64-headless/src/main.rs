@@ -9,6 +9,7 @@ use c64_core::drive::Disk;
 use c64_core::keyboard::joystick;
 use c64_core::machine::{C64, Chips};
 use c64_core::tape::Tape;
+use c64_core::vic::VicModel;
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -28,6 +29,8 @@ Options:
 C64 options, carried out in the order given:
   --roms FOLDER      ROM images (default roms, or roms/open if that has none)
   --c64c             use the chips of the later C64C
+  --ntsc             be a North American machine
+  --old-ntsc         be one of the first few of those, with 262 lines
   --new-cia          use the later 6526A chips
   --cartridge FILE   start with a .crt file plugged in
   --frames N         run N frames; 50 are about a second
@@ -168,11 +171,14 @@ fn run_c64(args: Vec<String>, out: &mut impl Write) -> Result<(), String> {
     let mut steps = Vec::new();
     let mut folder = c64_files::default_rom_folder();
     let mut chips = Chips::C64;
+    let mut ntsc = false;
     let mut cartridge = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let value = match arg.as_str() {
-            "--text" | "--new-cia" | "--c64c" | "--freeze" => String::new(),
+            "--text" | "--new-cia" | "--c64c" | "--ntsc" | "--old-ntsc" | "--freeze" => {
+                String::new()
+            }
             "--cartridge" | "--disk" | "--wav" | "--roms" | "--dump" | "--joystick" | "--load"
             | "--frames" | "--type" | "--screenshot" | "--save-state" | "--load-state" => {
                 args.next().ok_or(format!("{arg} needs a value"))?
@@ -187,11 +193,18 @@ fn run_c64(args: Vec<String>, out: &mut impl Write) -> Result<(), String> {
             cartridge = Some(Cartridge::from_crt(&data).map_err(error)?);
         } else if arg == "--new-cia" {
             chips.cia = CiaModel::Mos6526A;
+        } else if arg == "--ntsc" {
+            ntsc = true;
+        } else if arg == "--old-ntsc" {
+            chips.vic = VicModel::Mos6567R56A;
         } else if arg == "--c64c" {
             chips = Chips::C64C;
         } else {
             steps.push((arg, value));
         }
+    }
+    if ntsc {
+        chips = chips.ntsc();
     }
     let mut c64 = C64::new(c64_files::load_roms(&folder)?, cartridge, chips);
     if let Some(rom) = c64_files::load_drive_rom(&folder)? {

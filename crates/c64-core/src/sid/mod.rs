@@ -34,6 +34,7 @@ impl SidModel {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Sid {
     model: SidModel,
+    clock_hz: u32,
     oscillators: [Oscillator; 3],
     envelopes: [Envelope; 3],
     mixer: Mixer,
@@ -46,12 +47,13 @@ pub struct Sid {
 }
 
 impl Sid {
-    pub(crate) fn new(model: SidModel) -> Self {
+    pub(crate) fn new(model: SidModel, clock_hz: u32) -> Self {
         Sid {
             model,
+            clock_hz,
             oscillators: std::array::from_fn(|_| Oscillator::new(model)),
             envelopes: std::array::from_fn(|_| Envelope::new()),
-            mixer: Mixer::new(model),
+            mixer: Mixer::new(model, clock_hz),
             resampler: None,
             bus: 0,
             bus_decay: 0,
@@ -63,7 +65,7 @@ impl Sid {
         let resampler = self.resampler.take();
         *self = Sid {
             resampler,
-            ..Sid::new(self.model)
+            ..Sid::new(self.model, self.clock_hz)
         };
     }
 
@@ -75,8 +77,8 @@ impl Sid {
     /// Starts making sound, or changes the sample rate slightly while keeping what was made.
     pub fn set_sample_rate(&mut self, rate: f64) {
         match &mut self.resampler {
-            Some(resampler) => resampler.set_rate(rate),
-            None => self.resampler = Some(Resampler::new(rate)),
+            Some(resampler) => resampler.set_rate(rate, self.clock_hz),
+            None => self.resampler = Some(Resampler::new(rate, self.clock_hz)),
         }
     }
 

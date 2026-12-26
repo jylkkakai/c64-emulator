@@ -4,7 +4,7 @@ Each phase ends with a check that must pass before the next one starts.
 
 ## Design
 
-- **Machine:** PAL C64 first (63 cycles x 312 lines, about 985 kHz), NTSC later.
+- **Machine:** PAL C64 (63 cycles x 312 lines, about 985 kHz) and NTSC (65 x 263, about 1023 kHz).
 - **`c64-core`:** all the chips, with no window, audio or file code. Deterministic:
   the same input always gives the same frames.
 - **Frontend:** a thin desktop app for the window, sound and input (added in phase 3).
@@ -54,8 +54,8 @@ and the SingleStepTests cover the same ground.
 
 ## Known VIC-II gaps
 
-`crates/c64-core/tests/vice-vicii.txt` has 168 VICE programs for the 6569, of which 162 pass, and 32
-for the 8565, of which 27 pass. In the six for the 6569, the
+`crates/c64-core/tests/vice-vicii.txt` has 288 VICE programs. For the PAL 6569, 162 of 168 pass, for
+the PAL 8565 27 of 32, and for the NTSC chips 72 of 88. In the six for the 6569, the
 reference picture disagrees with the program, another program or the 6569:
 
 - `videomode-w`: the picture has the KERNAL's colours where the program sets its own.
@@ -75,7 +75,18 @@ The five for the 8565:
   extended colour mode ends. `modesplit` expects something else for the same change, and we follow
   that one.
 
-Only PAL chips are modelled. Even chips of the same type vary by a pixel in how fast the mode
+The 16 for the NTSC chips are all about the pixel where a mode changes:
+
+- 14 `videomode` programs: most of the pictures have other colours or text than the programs put on
+  the screen, so they can't be compared.
+- `modesplit`: 458 pixels on the 6567R8 and 32 on the 8562, around the mode changes. We take the
+  pixels where a mode changes from the PAL chips.
+
+For the first NTSC C64s (6567R56A, `--old-ntsc` in the headless runner) most of the test pictures
+don't exist, so less of it is checked. The place where NTSC lines repeat sprite coordinates comes
+from VICE's source code, and no test here depends on it.
+
+Even chips of the same type vary by a pixel in how fast the mode
 changes.
 
 ## Known SID gaps

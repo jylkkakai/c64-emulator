@@ -1,6 +1,7 @@
 use super::*;
 
 const RATE: usize = 48_000;
+const CLOCK_HZ: u32 = 985_248;
 
 fn run(sid: &mut Sid, cycles: u32) {
     for _ in 0..cycles {
@@ -14,7 +15,7 @@ fn playing(control: u8, frequency: u16) -> Sid {
 }
 
 fn playing_on(model: SidModel, control: u8, frequency: u16) -> Sid {
-    let mut sid = Sid::new(model);
+    let mut sid = Sid::new(model, CLOCK_HZ);
     sid.set_sample_rate(RATE as f64);
     let [low, high] = frequency.to_le_bytes();
     for (register, value) in [
@@ -34,7 +35,7 @@ fn playing_on(model: SidModel, control: u8, frequency: u16) -> Sid {
 }
 
 fn record(sid: &mut Sid, seconds: u32) -> Vec<f32> {
-    run(sid, crate::machine::CLOCK_HZ * seconds);
+    run(sid, CLOCK_HZ * seconds);
     sid.take_samples()
 }
 
@@ -114,7 +115,7 @@ fn low_pass_filter_removes_overtones() {
 #[test]
 fn volume_register_plays_samples() {
     let loudness = |model| {
-        let mut sid = Sid::new(model);
+        let mut sid = Sid::new(model, CLOCK_HZ);
         sid.set_sample_rate(RATE as f64);
         // The envelopes start at a random level, so let them fall first.
         run(&mut sid, 100_000);
@@ -141,7 +142,7 @@ fn both_models_are_about_as_loud() {
 #[test]
 fn cutoff_of_the_8580() {
     for (cutoff, hz) in [(0x10u8, 782.0), (0x20, 1564.0), (0x40, 3127.0)] {
-        let frequency = (hz * (1 << 24) as f64 / crate::machine::CLOCK_HZ as f64) as u16;
+        let frequency = (hz * (1 << 24) as f64 / CLOCK_HZ as f64) as u16;
         let gain = filter_gain_on(SidModel::Mos8580, cutoff, 0, 15, frequency);
         assert!((0.6..0.8).contains(&gain), "{cutoff:02X}: {gain}");
     }
@@ -168,7 +169,7 @@ fn combined_waveforms_match_a_real_chip() {
         (0x70, 0x7FF, 0x7F),
         (0x70, 0x5FF, 0x00),
     ] {
-        let mut sid = Sid::new(SidModel::Mos6581);
+        let mut sid = Sid::new(SidModel::Mos6581, CLOCK_HZ);
         // Clear the oscillator, then let it run to the position.
         sid.write(0x12, 0x08);
         run(&mut sid, 2);
@@ -187,7 +188,7 @@ fn filter_gain(cutoff: u8, resonance: u8, sustain: u8, frequency: u16) -> f64 {
 
 fn filter_gain_on(model: SidModel, cutoff: u8, resonance: u8, sustain: u8, frequency: u16) -> f64 {
     let mut sid = playing_on(model, 0x11, frequency);
-    let hz = frequency as f64 * crate::machine::CLOCK_HZ as f64 / (1 << 24) as f64;
+    let hz = frequency as f64 * CLOCK_HZ as f64 / (1 << 24) as f64;
     sid.write(6, sustain << 4);
     run(&mut sid, 500_000);
     sid.take_samples();
@@ -225,7 +226,7 @@ fn stays_in_range_with_any_settings() {
 }
 
 fn stays_in_range(model: SidModel) {
-    let mut sid = Sid::new(model);
+    let mut sid = Sid::new(model, CLOCK_HZ);
     sid.set_sample_rate(RATE as f64);
     let mut random = 1u32;
     for _ in 0..20_000 {

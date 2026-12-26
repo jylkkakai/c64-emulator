@@ -6,7 +6,6 @@ mod via;
 
 use crate::bus::Bus;
 use crate::cpu::{Cpu, Pins};
-use crate::machine::CLOCK_HZ;
 pub use disk::Disk;
 use disk::{HALF_TRACKS, SYNC_BITS};
 use serde::{Deserialize, Serialize};
@@ -38,6 +37,7 @@ pub struct Drive {
     clock: u32,
     /// The lines the computer pulled low a cycle ago: signals take a while to arrive.
     computer: SerialLines,
+    computer_hz: u32,
 }
 
 /// Everything except the CPU.
@@ -75,7 +75,7 @@ fn blank_rom() -> Box<[u8; ROM_SIZE]> {
 }
 
 impl Drive {
-    pub(crate) fn new(rom: Box<[u8; ROM_SIZE]>) -> Self {
+    pub(crate) fn new(rom: Box<[u8; ROM_SIZE]>, computer_hz: u32) -> Self {
         Drive {
             cpu: Cpu::new(),
             board: Board {
@@ -98,6 +98,7 @@ impl Drive {
                 bus: 0,
             },
             clock: 0,
+            computer_hz,
             computer: SerialLines::default(),
         }
     }
@@ -153,8 +154,8 @@ impl Drive {
     pub(crate) fn tick(&mut self, computer: SerialLines) {
         let computer = std::mem::replace(&mut self.computer, computer);
         self.clock += DRIVE_HZ;
-        while self.clock >= CLOCK_HZ {
-            self.clock -= CLOCK_HZ;
+        while self.clock >= self.computer_hz {
+            self.clock -= self.computer_hz;
             let own = self.outputs(computer.atn);
             let board = &mut self.board;
             board.lines = SerialLines {

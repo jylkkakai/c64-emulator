@@ -4,7 +4,6 @@
 //! Signals are in volts from the operating point of the chip's amplifiers.
 
 use super::SidModel;
-use crate::machine::CLOCK_HZ;
 use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
 use std::sync::LazyLock;
@@ -69,8 +68,8 @@ const RESONANCE_RESISTORS: [f32; 4] = [7.0, 3.5, 2.0, 1.0];
 const VOLUME_RESISTORS: [f32; 4] = [8.75, 4.25, 2.0, 1.0];
 
 // The output stage passes about 16 Hz to 16 kHz.
-const OUTPUT_LOW_PASS: f32 = 1e5 / CLOCK_HZ as f32;
-const OUTPUT_HIGH_PASS: f32 = 100.0 / CLOCK_HZ as f32;
+const OUTPUT_LOW_PASS: f32 = 1e5;
+const OUTPUT_HIGH_PASS: f32 = 100.0;
 
 /// Range of one voice, and its level when silent, which the volume register scales too. That is
 /// how programs play samples through it. The 8580 has hardly any, so they become very quiet.
@@ -87,6 +86,8 @@ const FULL_SCALE: f32 = 3.0 * VOICE_SWING;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Mixer {
     model: SidModel,
+    /// Seconds per clock cycle.
+    period: f32,
     cutoff: u16,
     /// Cutoff as a step size per cycle for small signals, and the volts between the transistor's
     /// control voltage and its threshold.
@@ -120,9 +121,10 @@ static CONVERTERS: LazyLock<[Converters; 2]> = LazyLock::new(|| {
 });
 
 impl Mixer {
-    pub(super) fn new(model: SidModel) -> Self {
+    pub(super) fn new(model: SidModel, clock_hz: u32) -> Self {
         let mut mixer = Mixer {
             model,
+            period: 1.0 / clock_hz as f32,
             cutoff: 0,
             step: 0.0,
             margin: 0.0,
@@ -176,7 +178,7 @@ impl Mixer {
             Some(&(x1, y1)) => y0 + (y1 - y0) * (self.cutoff - x0) as f32 / (x1 - x0) as f32,
             None => y0,
         };
-        self.step = TAU * frequency.min(MAX_CUTOFF) / CLOCK_HZ as f32;
+        self.step = TAU * frequency.min(MAX_CUTOFF) * self.period;
         self.margin = ((self.cutoff as f32 - THRESHOLD) * VOLTS_PER_STEP).abs();
     }
 
@@ -208,8 +210,8 @@ impl Mixer {
         }
 
         let mixed = (direct + MIXER_LEVEL) * self.volume / FULL_SCALE;
-        self.output_low += OUTPUT_LOW_PASS * (mixed - self.output_low);
-        self.output_high += OUTPUT_HIGH_PASS * (self.output_low - self.output_high);
+        self.output_low += OUTPUT_LOW_PASS * self.period * (mixed - self.output_low);
+        self.output_high += OUTPUT_HIGH_PASS * self.period * (self.output_low - self.output_high);
         self.output_low - self.output_high
     }
 
@@ -224,7 +226,7 @@ impl Mixer {
             return self.step * signal;
         }
         let excess = (signal.abs() / 2.0 - self.margin).max(0.0);
-        let extra = TAU * HZ_PER_VOLT / CLOCK_HZ as f32 / 2.0 * excess * excess;
+        let extra = TAU * HZ_PER_VOLT * self.period / 2.0 * excess * excess;
         self.step * signal + extra.copysign(signal)
     }
 }

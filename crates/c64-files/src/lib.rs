@@ -2,7 +2,7 @@
 
 use c64_core::drive::ROM_SIZE;
 use c64_core::memory::Roms;
-use c64_core::video::{FRAME_HEIGHT, FRAME_WIDTH, PALETTE};
+use c64_core::video::{FRAME_WIDTH, PALETTE};
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
@@ -88,7 +88,7 @@ pub fn save_png(path: &Path, frame: &[u8]) -> Result<(), String> {
     let mut encoder = png::Encoder::new(
         BufWriter::new(file),
         FRAME_WIDTH as u32,
-        FRAME_HEIGHT as u32,
+        (frame.len() / FRAME_WIDTH) as u32,
     );
     encoder.set_color(png::ColorType::Indexed);
     encoder.set_depth(png::BitDepth::Eight);

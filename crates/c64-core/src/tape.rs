@@ -1,6 +1,7 @@
 //! The Datasette tape recorder. It only plays; recording isn't supported.
 
-use crate::machine::CLOCK_HZ;
+/// Clock cycles per second of the recording. NTSC tapes are 4% off, which only matters for winding.
+const CLOCK_HZ: u32 = 985_248;
 use serde::{Deserialize, Serialize};
 
 /// Cycles the motor takes to reach its speed, or to stop. An approximation.

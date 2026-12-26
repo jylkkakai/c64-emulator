@@ -5,12 +5,16 @@ use c64_core::machine::{C64, Chips};
 use std::path::Path;
 
 fn boot(folder: &str) -> C64 {
+    boot_with(folder, Chips::C64)
+}
+
+fn boot_with(folder: &str, chips: Chips) -> C64 {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join(folder);
     let roms = c64_files::load_roms(&folder)
         .unwrap_or_else(|e| panic!("{e}\nRun scripts/fetch-open-roms.ps1 first."));
-    let mut c64 = C64::new(roms, None, Chips::C64);
+    let mut c64 = C64::new(roms, None, chips);
     for _ in 0..500 {
         c64.run_frame();
         if c64.screen_text().contains("READY.") {
@@ -48,6 +52,23 @@ fn open_roms_run_a_typed_program() {
         "10 print \"hello from basic\"\n20 print \"second line\"\n",
     );
     assert_eq!(output, ["HELLO FROM BASIC", "SECOND LINE", "READY."]);
+}
+
+/// The KERNAL finds out the television standard by itself, from the number of lines.
+#[test]
+fn the_kernal_recognises_the_standard() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../roms");
+    if !folder.join("kernal.bin").exists() {
+        println!("skipped: no original ROMs");
+        return;
+    }
+    for (chips, expected) in [
+        (Chips::C64, 1),
+        (Chips::C64.ntsc(), 0),
+        (Chips::C64C.ntsc(), 0),
+    ] {
+        assert_eq!(boot_with("roms", chips).memory.ram[678], expected);
+    }
 }
 
 /// A machine code program, started with SYS, that copies joystick 2 to the border colour.
