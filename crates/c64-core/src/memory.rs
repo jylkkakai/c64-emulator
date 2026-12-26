@@ -154,8 +154,8 @@ pub struct Memory {
     pub cia1: Cia,
     pub cia2: Cia,
     pub sid: Sid,
-    /// Disk drive with device number 8.
-    pub drive: Option<Drive>,
+    /// Disk drives, with device numbers from 8.
+    pub drives: Vec<Drive>,
     pub datasette: Datasette,
     pub(crate) vic: Vic,
     pub(crate) cycle: u64,
@@ -189,7 +189,7 @@ impl Memory {
             cia1,
             cia2,
             sid: Sid::new(chips.sid, chips.timing().clock_hz),
-            drive: None,
+            drives: Vec::new(),
             datasette: Datasette::default(),
             vic: Vic::new(chips.vic),
             cycle: 0,
@@ -206,7 +206,7 @@ impl Memory {
     pub(crate) fn reset(&mut self, chips: Chips) {
         [self.cia1, self.cia2] = cias(chips);
         self.sid.reset();
-        if let Some(drive) = &mut self.drive {
+        for drive in &mut self.drives {
             drive.reset();
         }
         if let Some(cartridge) = &mut self.cartridge {
@@ -229,9 +229,9 @@ impl Memory {
             self.sid.set_pots(self.pots.measure(port_a));
         }
         self.sid.tick();
-        let lines = self.serial_outputs();
-        if let Some(drive) = &mut self.drive {
-            drive.tick(lines);
+        for n in 0..self.drives.len() {
+            let lines = self.serial_lines(Some(n));
+            self.drives[n].tick(lines);
         }
         let bank = self.vic_bank();
         let (mut ultimax, mut ultimax_rom) = (false, None);
@@ -285,17 +285,20 @@ impl Memory {
         }
     }
 
-    /// CIA 2 port A with the serial bus: CLK and DATA (bits 6 and 7) are high unless the
-    /// computer or the drive pulls them low.
-    fn serial_pins(&self) -> u8 {
+    /// The serial bus lines pulled low by the computer and the drives, except for one drive.
+    fn serial_lines(&self, except: Option<usize>) -> SerialLines {
         let own = self.serial_outputs();
-        let drive = self
-            .drive
-            .as_ref()
-            .map_or(SerialLines::default(), |drive| drive.outputs(own.atn));
-        self.cia2.output_a() & 0x3F
-            | (!(own.clock || drive.clock) as u8) << 6
-            | (!(own.data || drive.data) as u8) << 7
+        let drives = self.drives.iter().enumerate();
+        drives
+            .filter(|&(n, _)| Some(n) != except)
+            .fold(own, |lines, (_, drive)| lines.with(drive.outputs(own.atn)))
+    }
+
+    /// CIA 2 port A with the serial bus: CLK and DATA (bits 6 and 7) are high unless the
+    /// computer or a drive pulls them low.
+    fn serial_pins(&self) -> u8 {
+        let lines = self.serial_lines(None);
+        self.cia2.output_a() & 0x3F | (!lines.clock as u8) << 6 | (!lines.data as u8) << 7
     }
 
     /// The 16 KiB bank the VIC-II sees, from inverted CIA 2 outputs.

@@ -131,7 +131,7 @@ fn run(
             let image = std::fs::read(path).unwrap();
             Disk::from_image(&image).unwrap()
         });
-        c64.memory.drive.as_mut().unwrap().insert(disk);
+        c64.memory.drives[0].insert(disk);
     }
     if let Some(program) = &test.program {
         let program = read(program)?;

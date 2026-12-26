@@ -29,6 +29,17 @@ pub(crate) struct SerialLines {
     pub data: bool,
 }
 
+impl SerialLines {
+    /// The lines that this or another device pulls low.
+    pub fn with(self, other: SerialLines) -> Self {
+        SerialLines {
+            atn: self.atn || other.atn,
+            clock: self.clock || other.clock,
+            data: self.data || other.data,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Drive {
     cpu: Cpu,
@@ -52,6 +63,8 @@ struct Board {
     /// Disk controller.
     via_2: Via,
     lines: SerialLines,
+    /// Two jumpers set the device number, from 8 to 11.
+    jumpers: u8,
 
     #[serde(skip)]
     disk: Option<Disk>,
@@ -75,7 +88,7 @@ fn blank_rom() -> Box<[u8; ROM_SIZE]> {
 }
 
 impl Drive {
-    pub(crate) fn new(rom: Box<[u8; ROM_SIZE]>, computer_hz: u32) -> Self {
+    pub(crate) fn new(rom: Box<[u8; ROM_SIZE]>, device: u8, computer_hz: u32) -> Self {
         Drive {
             cpu: Cpu::new(),
             board: Board {
@@ -84,6 +97,7 @@ impl Drive {
                 via_1: Via::new(),
                 via_2: Via::new(),
                 lines: SerialLines::default(),
+                jumpers: device & 3,
                 disk: None,
                 change_delay: 0,
                 // The head is usually left over the directory.
@@ -150,7 +164,8 @@ impl Drive {
         }
     }
 
-    /// Runs for one cycle of the computer. `computer` has the lines that it pulls low.
+    /// Runs for one cycle of the computer. `computer` has the lines that it and the other drives
+    /// pull low.
     pub(crate) fn tick(&mut self, computer: SerialLines) {
         let computer = std::mem::replace(&mut self.computer, computer);
         self.clock += DRIVE_HZ;
@@ -158,11 +173,7 @@ impl Drive {
             self.clock -= self.computer_hz;
             let own = self.outputs(computer.atn);
             let board = &mut self.board;
-            board.lines = SerialLines {
-                atn: computer.atn,
-                clock: computer.clock || own.clock,
-                data: computer.data || own.data,
-            };
+            board.lines = computer.with(own);
             board.via_1.set_ca1(computer.atn, 0xFF);
             board.via_1.tick();
             board.via_2.tick();
@@ -259,12 +270,13 @@ impl Board {
         self.via_2.cb2() && self.shift & mask == mask
     }
 
-    /// Levels on VIA 1's port B. The bus inputs are inverted, and the device number is 8.
+    /// Levels on VIA 1's port B. The bus inputs are inverted.
     fn serial_pins(&self) -> u8 {
         let output = self.via_1.output_b();
         output & 0x1A
             | self.lines.data as u8
             | (self.lines.clock as u8) << 2
+            | self.jumpers << 5
             | (self.lines.atn as u8) << 7
     }
 

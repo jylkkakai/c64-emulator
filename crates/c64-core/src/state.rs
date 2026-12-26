@@ -6,7 +6,7 @@ use crate::machine::C64;
 
 const MAGIC: &[u8] = b"C64 STATE\n";
 /// Increase this whenever a type that is part of the machine's state changes.
-const VERSION: u8 = 5;
+const VERSION: u8 = 6;
 const HEADER: usize = MAGIC.len() + 1 + 8;
 
 /// A 64-bit FNV-1a hash. It finds mistakes, not forgeries.
@@ -32,7 +32,7 @@ impl C64 {
         hash.add(&*memory.roms.basic);
         hash.add(&*memory.roms.kernal);
         hash.add(&*memory.roms.character);
-        if let Some(drive) = &memory.drive {
+        for drive in &memory.drives {
             hash.add(b"drive");
             hash.add(drive.rom());
         }
@@ -74,17 +74,19 @@ impl C64 {
             return Err("saved by a different version of the emulator".into());
         }
         if content[MAGIC.len() + 1..HEADER] != self.rom_hash().to_le_bytes() {
-            return Err("saved with different ROMs or another cartridge".into());
+            return Err(
+                "saved with other ROMs, another cartridge or a different number of drives".into(),
+            );
         }
         let (note, mut loaded): (String, C64) = postcard::from_bytes(&content[HEADER..])
             .map_err(|_| "the saved state is damaged".to_string())?;
 
         let (new, old) = (&mut loaded.memory, &mut self.memory);
-        // The hash has made sure that both have a drive and a cartridge, or neither.
+        // The hash has made sure that both have the same drives, and a cartridge or none.
         std::mem::swap(&mut new.roms, &mut old.roms);
         new.sid.take_output(&mut old.sid);
         new.datasette.take_media(&mut old.datasette);
-        if let (Some(new), Some(old)) = (&mut new.drive, &mut old.drive) {
+        for (new, old) in new.drives.iter_mut().zip(&mut old.drives) {
             new.take_media(old);
         }
         if let (Some(new), Some(old)) = (&mut new.cartridge, &mut old.cartridge) {

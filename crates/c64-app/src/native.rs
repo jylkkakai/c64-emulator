@@ -8,6 +8,7 @@ use std::path::PathBuf;
 pub struct Drop {
     pub files: Vec<PathBuf>,
     pub shift: bool,
+    pub control: bool,
 }
 
 #[cfg(windows)]
@@ -202,8 +203,13 @@ mod windows {
             match message {
                 WM_DROPFILES => {
                     let shift = GetAsyncKeyState(VK_SHIFT) < 0;
+                    let control = GetAsyncKeyState(VK_CONTROL) < 0;
                     let files = dropped_files(wparam as HDROP);
-                    DROPPED.set(Some(Drop { files, shift }));
+                    DROPPED.set(Some(Drop {
+                        files,
+                        shift,
+                        control,
+                    }));
                     SetForegroundWindow(window);
                     return 0;
                 }

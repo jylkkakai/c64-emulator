@@ -73,9 +73,12 @@ impl C64 {
         self.memory.reset(self.chips);
     }
 
-    /// Connects a 1541 as device 8.
+    /// Connects a 1541. The first is device 8, the next 9, and so on up to 11.
     pub fn connect_drive(&mut self, rom: Box<[u8; ROM_SIZE]>) {
-        self.memory.drive = Some(Drive::new(rom, self.chips.timing().clock_hz));
+        let device = 8 + self.memory.drives.len() as u8;
+        assert!(device < 12, "there are only four device numbers");
+        let drive = Drive::new(rom, device, self.chips.timing().clock_hz);
+        self.memory.drives.push(drive);
     }
 
     pub fn chips(&self) -> Chips {
@@ -173,7 +176,7 @@ impl C64 {
     /// Waits for BASIC to start if it hasn't yet, then inserts a disk and types the commands
     /// to load and run its first program. Loading then takes a while.
     pub fn start_disk(&mut self, disk: Disk) -> Result<(), String> {
-        let drive = self.memory.drive.as_mut().ok_or("no disk drive")?;
+        let drive = self.memory.drives.first_mut().ok_or("no disk drive")?;
         drive.insert(Some(disk));
         self.wait_for_basic()?;
         self.type_text("load\"*\",8,1\n");

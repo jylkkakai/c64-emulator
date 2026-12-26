@@ -35,16 +35,61 @@ fn track_length(track: usize) -> usize {
     }
 }
 
+/// The drive's clock setting for a track: 3 is the fastest.
+fn speed_zone(track: usize) -> u32 {
+    match track {
+        ..=17 => 3,
+        18..=24 => 2,
+        25..=30 => 1,
+        _ => 0,
+    }
+}
+
+/// Makes room for all tracks in the tables of a .g64 file, which are followed by the tracks.
+fn extend_g64_tables(file: &mut Vec<u8>) {
+    let count = file[9] as usize;
+    let missing = HALF_TRACKS - count;
+    let tables = 12..12 + count * 8;
+    let (places, speeds) = file[tables.clone()].split_at(count * 4);
+    // Small numbers in the second table are speeds, and not places in the file.
+    let moved = |table: &[u8], smallest: u32| -> Vec<u8> {
+        let mut table: Vec<u8> = table
+            .chunks(4)
+            .map(|entry| u32::from_le_bytes(entry.try_into().unwrap()))
+            .map(|place| match place {
+                _ if place < smallest => place,
+                _ => place + missing as u32 * 8,
+            })
+            .flat_map(u32::to_le_bytes)
+            .collect();
+        table.resize(HALF_TRACKS * 4, 0);
+        table
+    };
+    let new = [moved(places, 1), moved(speeds, 4)].concat();
+    file.splice(tables, new);
+    file[9] = HALF_TRACKS as u8;
+}
+
 #[derive(Clone, Debug)]
 pub struct Disk {
     /// By half track. Empty if nothing was ever written there.
     tracks: Vec<Vec<u8>>,
-    /// Number of tracks in the .d64 file it came from, or 0 for other formats.
-    d64_tracks: usize,
-    /// The .d64 file marked unreadable sectors, which `to_d64` can't reproduce.
-    has_errors: bool,
+    format: Format,
     pub write_protected: bool,
-    changed: bool,
+    /// Half tracks the drive wrote to since the disk was loaded or last marked as saved.
+    changed: [bool; HALF_TRACKS],
+}
+
+/// The kind of file the disk came from.
+#[derive(Clone, Debug)]
+enum Format {
+    D64 {
+        tracks: usize,
+        /// The file marked unreadable sectors, which `to_image` can't reproduce.
+        has_errors: bool,
+    },
+    /// Has the file itself, because it can contain more than we use.
+    G64(Vec<u8>),
 }
 
 impl Disk {
@@ -75,10 +120,12 @@ impl Disk {
 
         let mut disk = Disk {
             tracks: vec![Vec::new(); HALF_TRACKS],
-            d64_tracks: tracks,
-            has_errors: errors.iter().any(|&error| error > 1),
+            format: Format::D64 {
+                tracks,
+                has_errors: errors.iter().any(|&error| error > 1),
+            },
             write_protected: false,
-            changed: false,
+            changed: [false; HALF_TRACKS],
         };
         let mut sectors = contents.chunks(SECTOR_SIZE).enumerate();
         for track in 1..=tracks {
@@ -101,6 +148,9 @@ impl Disk {
     fn from_g64(data: &[u8]) -> Result<Self, String> {
         let damaged = || "damaged .g64 image".to_string();
         let count = (*data.get(9).ok_or_else(damaged)? as usize).min(HALF_TRACKS);
+        if data.len() < 12 + data[9] as usize * 8 {
+            return Err(damaged());
+        }
         let mut tracks = vec![Vec::new(); HALF_TRACKS];
         for (n, track) in tracks.iter_mut().enumerate().take(count) {
             let entry = 12 + n * 4;
@@ -116,25 +166,78 @@ impl Disk {
         }
         Ok(Disk {
             tracks,
-            d64_tracks: 0,
-            has_errors: false,
+            format: Format::G64(data.to_vec()),
             write_protected: false,
-            changed: false,
+            changed: [false; HALF_TRACKS],
         })
     }
 
-    /// Whether `to_d64` can keep everything on the disk.
+    /// Whether `to_image` can keep everything on the disk.
     pub fn can_be_saved(&self) -> bool {
-        self.d64_tracks != 0 && !self.has_errors
+        !matches!(
+            self.format,
+            Format::D64 {
+                has_errors: true,
+                ..
+            }
+        )
     }
 
-    /// The contents as a .d64 file. Fails for other formats, and if a sector can't be read.
-    pub fn to_d64(&self) -> Result<Vec<u8>, String> {
-        if !self.can_be_saved() {
-            return Err("only disks from .d64 files without errors can be saved".into());
+    /// The disk as a file of the kind it came from.
+    pub fn to_image(&self) -> Result<Vec<u8>, String> {
+        match &self.format {
+            Format::D64 {
+                has_errors: true, ..
+            } => Err("a .d64 file with error information can't be changed".into()),
+            Format::D64 { tracks, .. } => self.to_d64(*tracks),
+            Format::G64(file) => Ok(self.to_g64(file)),
         }
+    }
+
+    /// Replaces the changed tracks in a .g64 file.
+    fn to_g64(&self, file: &[u8]) -> Vec<u8> {
+        let mut file = file.to_vec();
+        let changed = |n: &usize| self.changed[*n];
+        if (file[9] as usize..HALF_TRACKS).any(|n| changed(&n)) {
+            extend_g64_tables(&mut file);
+        }
+        let count = file[9] as usize;
+        let table = 12..12 + count * 4;
+        for n in (0..HALF_TRACKS).filter(changed) {
+            let track = &self.tracks[n];
+            let length = (track.len() as u16).to_le_bytes();
+            let entry = 12 + n * 4;
+            let place: [u8; 4] = file[entry..entry + 4].try_into().unwrap();
+            let offset = u32::from_le_bytes(place) as usize;
+            // Some files use the same data for several tracks.
+            let shared = file[table.clone()]
+                .chunks(4)
+                .filter(|&e| e == place)
+                .count()
+                > 1;
+            if offset != 0 && !shared && file[offset..offset + 2] == length {
+                file[offset + 2..][..track.len()].copy_from_slice(track);
+                continue;
+            }
+            if offset == 0 {
+                let speed = table.end + n * 4;
+                file[speed..speed + 4].copy_from_slice(&speed_zone(n / 2 + 1).to_le_bytes());
+            }
+            let end = file.len() as u32;
+            file[entry..entry + 4].copy_from_slice(&end.to_le_bytes());
+            let longest = u16::from_le_bytes([file[10], file[11]]).max(track.len() as u16);
+            file[10..12].copy_from_slice(&longest.to_le_bytes());
+            file.extend(length);
+            file.extend(track);
+            file.resize(end as usize + 2 + longest as usize, 0);
+        }
+        file
+    }
+
+    /// Fails if a sector can't be read.
+    fn to_d64(&self, tracks: usize) -> Result<Vec<u8>, String> {
         let mut data = Vec::new();
-        for track in 1..=self.d64_tracks {
+        for track in 1..=tracks {
             let sectors = read_sectors(&self.tracks[(track - 1) * 2], track as u8);
             for sector in 0..sectors_on(track) {
                 let content = sectors
@@ -149,11 +252,15 @@ impl Disk {
 
     /// Whether the drive wrote to the disk since it was loaded or last marked as saved.
     pub fn changed(&self) -> bool {
-        self.changed
+        self.changed.contains(&true)
     }
 
-    pub fn mark_saved(&mut self) {
-        self.changed = false;
+    /// `image` is what `to_image` returned.
+    pub fn mark_saved(&mut self, image: Vec<u8>) {
+        self.changed = [false; HALF_TRACKS];
+        if let Format::G64(file) = &mut self.format {
+            *file = image;
+        }
     }
 
     /// Bits on a track.
@@ -171,7 +278,7 @@ impl Disk {
     }
 
     pub(super) fn set_bit(&mut self, half_track: usize, position: usize, value: bool) {
-        self.changed = true;
+        self.changed[half_track] = true;
         let length = self.length(half_track) / 8;
         let track = &mut self.tracks[half_track];
         track.resize(length, 0);
@@ -286,7 +393,7 @@ mod tests {
         for tracks in [35, 40, 42] {
             let image = image(tracks);
             let disk = Disk::from_image(&image).unwrap();
-            assert!(disk.to_d64().unwrap() == image, "{tracks} tracks");
+            assert!(disk.to_image().unwrap() == image, "{tracks} tracks");
         }
     }
 
@@ -295,6 +402,46 @@ mod tests {
         let disk = Disk::from_image(&image(35)).unwrap();
         for (track, length) in [(1, 7692), (18, 7142), (25, 6666), (35, 6250)] {
             assert_eq!(disk.length((track - 1) * 2), length * 8);
+        }
+    }
+
+    /// A .g64 file with room for `count` tracks. The first two entries share a short track.
+    fn g64(count: u8) -> Vec<u8> {
+        let mut file = b"GCR-1541\0".to_vec();
+        file.extend([count, 4, 0]);
+        let place = 12 + count as u32 * 8;
+        file.extend([place.to_le_bytes(); 2].concat());
+        file.resize(place as usize, 0);
+        file.extend([3, 0, 0x11, 0x22, 0x33, 0]);
+        file.extend(b"extra");
+        file
+    }
+
+    #[test]
+    fn g64_keeps_what_was_not_written() {
+        for count in [HALF_TRACKS as u8, 70] {
+            let mut disk = Disk::from_image(&g64(count)).unwrap();
+            assert!(disk.to_image().unwrap() == g64(count));
+            disk.set_bit(1, 7, false);
+            disk.set_bit(83, 0, true);
+            assert!(disk.changed());
+            let image = disk.to_image().unwrap();
+            assert!(image.windows(5).any(|bytes| bytes == b"extra"));
+            // Half track 83 is new, at the slowest speed.
+            assert_eq!(image[9], 84);
+
+            let mut again = Disk::from_image(&image).unwrap();
+            assert_eq!(again.tracks[0], [0x11, 0x22, 0x33]);
+            assert_eq!(again.tracks[1], [0x10, 0x22, 0x33]);
+            assert_eq!((again.tracks[83].len(), again.tracks[83][0]), (6250, 0x80));
+            assert!(again.tracks[2].is_empty());
+
+            // The new tracks have their own places now.
+            again.set_bit(1, 0, true);
+            let last = again.to_image().unwrap();
+            assert_eq!(last.len(), image.len());
+            again.mark_saved(last);
+            assert!(!again.changed());
         }
     }
 

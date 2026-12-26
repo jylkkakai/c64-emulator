@@ -44,8 +44,17 @@ cargo run --release -p c64-app -- side1.d64 side2.d64
 ```
 
 The title bar shows `[disk]` while the drive's light is on. What programs save goes back into the
-`.d64` file when you change disks or close the window. `.g64` files, `.d64` files with error
-information and read-only files are write-protected.
+disk's file when you change disks or close the window. `.d64` files with error information and
+read-only files are write-protected, so make a file read-only if nothing should change it.
+
+Some programs can use a second drive, with device number 9. Each `--drive9` adds a disk for it:
+
+```
+cargo run --release -p c64-app -- --drive9 data.d64 program.d64
+```
+
+Shift+Page Down changes the disk in drive 9. Leave the second drive out when you don't need it: as on
+a real C64, some fast loaders only work with one drive.
 
 Tapes are `.tap` files. They load as slowly as on a real C64, so press Alt+W for full speed:
 
@@ -73,12 +82,13 @@ so load from them yourself. These types work:
   Simons' BASIC
 
 You can also drop files on the window. The emulator then starts over with those files. Hold Shift
-while dropping disks or tapes to only put them in, for a game that is already running.
+while dropping disks or tapes to only put them in, for a game that is already running, or Ctrl to put
+disks in drive 9, which is connected if it wasn't yet.
 
 Alt+S saves the machine's state, and Alt+L goes back to it, also after closing the emulator. The
 state is kept next to the game, as `game.d64.state` for example, and each save replaces the last.
 It holds no ROMs, cartridge or disk contents, so start the emulator with the same files before
-loading it. What a game saved on its disk stays there when you load an older state.
+loading it, and with the second drive if it had one. What a game saved on its disk stays there when you load an older state.
 A newer version of the emulator may refuse states that an older one saved.
 
 Add `--c64c` for a C64C, whose later chips (VIC-II 8565, SID 8580 and CIA 6526A) differ in details:
@@ -106,6 +116,7 @@ The keyboard is mapped by position, so SHIFT+2 types a quote, as on the C64. Spe
 | Delete | Up arrow |
 | Insert | Pound |
 | Page Down | Insert the next disk or tape |
+| Shift+Page Down | Insert the next disk in drive 9 |
 | End | Freeze button of an Action Replay or similar cartridge |
 | F11 | Sound off or on |
 | F12 | Reset the machine |

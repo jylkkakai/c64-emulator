@@ -1,8 +1,9 @@
-//! The disks to play with. One is in the drive; Page Down puts in the next one.
+//! The disks to use in a drive. One is in it; Page Down puts in the next one.
 
 use c64_core::drive::{Disk, Drive};
 use std::path::{Path, PathBuf};
 
+#[derive(Default)]
 pub struct Disks {
     files: Vec<PathBuf>,
     current: usize,
@@ -11,6 +12,10 @@ pub struct Disks {
 impl Disks {
     pub fn new(files: Vec<PathBuf>) -> Self {
         Disks { files, current: 0 }
+    }
+
+    pub fn files(&self) -> &[PathBuf] {
+        &self.files
     }
 
     /// Reads the current disk's file.
@@ -64,10 +69,14 @@ impl Disks {
         if !disk.changed() {
             return Ok(());
         }
-        disk.to_d64()
-            .and_then(|data| replace(file, &data).map_err(|e| e.to_string()))
+        let image = disk
+            .to_image()
+            .and_then(|data| match replace(file, &data) {
+                Ok(()) => Ok(data),
+                Err(e) => Err(e.to_string()),
+            })
             .map_err(|e| format!("Changes to {} are not saved: {e}", file.display()))?;
-        disk.mark_saved();
+        disk.mark_saved(image);
         Ok(())
     }
 

@@ -23,7 +23,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "Usage: c64 [--c64c] [--ntsc] [--mouse | --paddles] [--roms FOLDER] [CARTRIDGE.crt] [FILE.prg | .t64 | .tap | .d64 | .g64 ...]";
+const USAGE: &str = "Usage: c64 [--c64c] [--ntsc] [--mouse | --paddles] [--roms FOLDER] [--drive9 DISK] [CARTRIDGE.crt] [FILE.prg | .t64 | .tap | .d64 | .g64 ...]";
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
@@ -32,12 +32,14 @@ fn run() -> Result<(), String> {
     let mut device = Device::None;
     let mut folder = c64_files::default_rom_folder();
     let mut files = Vec::new();
+    let mut disks_9 = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--c64c" => chips = Chips::C64C,
             "--ntsc" => ntsc = true,
             "--mouse" => device = Device::Mouse,
             "--paddles" => device = Device::Paddles,
+            "--drive9" => disks_9.push(PathBuf::from(args.next().ok_or(USAGE)?)),
             "--roms" => folder = PathBuf::from(args.next().ok_or(USAGE)?),
             option if option.starts_with('-') => return Err(USAGE.into()),
             file => files.push(PathBuf::from(file)),
@@ -51,7 +53,7 @@ fn run() -> Result<(), String> {
         roms: c64_files::load_roms(&folder)?,
         drive: c64_files::load_drive_rom(&folder)?,
     };
-    let mut session = Session::start(&hardware, &files)?;
+    let mut session = Session::start(&hardware, &files, &disks_9)?;
 
     let mut audio = match Audio::new() {
         Ok(audio) => {
@@ -91,8 +93,10 @@ fn run() -> Result<(), String> {
     while window.is_open() {
         let mut results = Vec::new();
         if let Some(drop) = native.dropped() {
-            results.push(if drop.shift {
-                session.insert(&drop.files)
+            results.push(if drop.control {
+                session.insert_disks(&hardware, 1, &drop.files)
+            } else if drop.shift {
+                session.insert(&hardware, &drop.files)
             } else {
                 restart(&mut session, &hardware, &drop.files, audio.as_ref())
             });
@@ -130,7 +134,13 @@ fn run() -> Result<(), String> {
             }
         }
         if pressed(Key::PageDown) {
-            results.extend(session.next().transpose());
+            let shift = window.is_key_down(Key::LeftShift) || window.is_key_down(Key::RightShift);
+            let result = if shift {
+                session.next_in_drive_9()
+            } else {
+                session.next()
+            };
+            results.extend(result.transpose());
         }
         for result in results {
             message.show(result.unwrap_or_else(|error| {
@@ -224,7 +234,7 @@ fn restart(
 ) -> Result<String, String> {
     // The same file may be used again, so changes must be saved first.
     session.save_media()?;
-    *session = Session::start(hardware, files)?;
+    *session = Session::start(hardware, files, &session.disks_9())?;
     if let Some(audio) = audio {
         session.c64.memory.sid.set_sample_rate(audio.sample_rate());
     }

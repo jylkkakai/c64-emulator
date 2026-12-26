@@ -37,6 +37,7 @@ C64 options, carried out in the order given:
   --load FILE        wait for BASIC, then load a .prg, .t64, .tap or .d64/.g64
                      file and start it
   --disk FILE        put a .d64/.g64 file in the drive
+  --drive9 FILE      connect a second drive, with a .d64/.g64 file in it
   --freeze           press the cartridge's freeze button
   --joystick SWITCHES  hold joystick 2 from now on: any of UDLRF, or - to let go
   --paddles X,Y      turn the paddles in port 1, from 0 (right) to 255 (left)
@@ -168,21 +169,29 @@ fn run(options: Options, out: &mut impl Write) -> Result<(), String> {
     out.flush().map_err(io)
 }
 
+fn read_disk(file: &str) -> Result<Disk, String> {
+    let data = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+    Disk::from_image(&data).map_err(|e| format!("{file}: {e}"))
+}
+
 fn run_c64(args: Vec<String>, out: &mut impl Write) -> Result<(), String> {
     let mut steps = Vec::new();
     let mut folder = c64_files::default_rom_folder();
     let mut chips = Chips::C64;
     let mut ntsc = false;
     let mut cartridge = None;
+    let mut drive_9 = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let value = match arg.as_str() {
             "--text" | "--new-cia" | "--c64c" | "--ntsc" | "--old-ntsc" | "--freeze" => {
                 String::new()
             }
-            "--cartridge" | "--disk" | "--wav" | "--roms" | "--dump" | "--joystick"
-            | "--paddles" | "--load" | "--frames" | "--type" | "--screenshot" | "--save-state"
-            | "--load-state" => args.next().ok_or(format!("{arg} needs a value"))?,
+            "--cartridge" | "--disk" | "--drive9" | "--wav" | "--roms" | "--dump"
+            | "--joystick" | "--paddles" | "--load" | "--frames" | "--type" | "--screenshot"
+            | "--save-state" | "--load-state" => {
+                args.next().ok_or(format!("{arg} needs a value"))?
+            }
             _ => return Err(format!("unknown option '{arg}'\n{USAGE}")),
         };
         if arg == "--roms" {
@@ -191,6 +200,8 @@ fn run_c64(args: Vec<String>, out: &mut impl Write) -> Result<(), String> {
             let error = |e: String| format!("{value}: {e}");
             let data = std::fs::read(&value).map_err(|e| error(e.to_string()))?;
             cartridge = Some(Cartridge::from_crt(&data).map_err(error)?);
+        } else if arg == "--drive9" {
+            drive_9 = Some(value);
         } else if arg == "--new-cia" {
             chips.cia = CiaModel::Mos6526A;
         } else if arg == "--ntsc" {
@@ -207,8 +218,13 @@ fn run_c64(args: Vec<String>, out: &mut impl Write) -> Result<(), String> {
         chips = chips.ntsc();
     }
     let mut c64 = C64::new(c64_files::load_roms(&folder)?, cartridge, chips);
-    if let Some(rom) = c64_files::load_drive_rom(&folder)? {
-        c64.connect_drive(rom);
+    let drive_rom = c64_files::load_drive_rom(&folder)?;
+    if let Some(rom) = &drive_rom {
+        c64.connect_drive(rom.clone());
+    }
+    if let Some(file) = drive_9 {
+        c64.connect_drive(drive_rom.ok_or("no drive ROM")?);
+        c64.memory.drives[1].insert(Some(read_disk(&file)?));
     }
     let mut recording = None;
     for (step, value) in steps {
@@ -237,10 +253,8 @@ fn run_c64(args: Vec<String>, out: &mut impl Write) -> Result<(), String> {
                 }
             }
             "--disk" => {
-                let data = std::fs::read(&value).map_err(|e| format!("{value}: {e}"))?;
-                let disk = Disk::from_image(&data).map_err(|e| format!("{value}: {e}"))?;
-                let drive = c64.memory.drive.as_mut().ok_or("no drive ROM")?;
-                drive.insert(Some(disk));
+                let drive = c64.memory.drives.first_mut().ok_or("no drive ROM")?;
+                drive.insert(Some(read_disk(&value)?));
             }
             "--save-state" => {
                 std::fs::write(&value, c64.save_state("")).map_err(|e| format!("{value}: {e}"))?;

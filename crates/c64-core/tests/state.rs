@@ -76,9 +76,9 @@ fn the_disk_stays_in_the_drive() {
     let mut c64 = machine();
     let saved = c64.save_state("");
     let disk = Disk::from_image(&vec![0; 174_848]).unwrap();
-    c64.memory.drive.as_mut().unwrap().insert(Some(disk));
+    c64.memory.drives[0].insert(Some(disk));
     c64.load_state(&saved).unwrap();
-    assert!(c64.memory.drive.as_mut().unwrap().disk().is_some());
+    assert!(c64.memory.drives[0].disk().is_some());
     run(&mut c64, 2);
 }
 
@@ -108,7 +108,7 @@ fn wrong_states_are_refused() {
 fn the_layout_has_not_changed() {
     assert_eq!(
         machine().save_state("").len(),
-        278_553,
+        278_554,
         "If the state of the machine changed, increase VERSION in state.rs, then update this size."
     );
 }

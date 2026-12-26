@@ -8,6 +8,8 @@ use c64_core::memory::Roms;
 use c64_core::tape::Tape;
 use std::path::{Path, PathBuf};
 
+const NO_ROM: &str = "Disks need the drive's ROM, dos1541.bin";
+
 /// What the machine is made of.
 pub struct Hardware {
     pub chips: Chips,
@@ -17,7 +19,8 @@ pub struct Hardware {
 
 pub struct Session {
     pub c64: C64,
-    disks: Disks,
+    /// For drives 8 and 9.
+    disks: [Disks; 2],
     tapes: Vec<PathBuf>,
     /// The tape in the recorder, an index into `tapes`.
     tape: usize,
@@ -60,14 +63,27 @@ fn read(file: &Path) -> Result<Vec<u8>, String> {
     std::fs::read(file).map_err(|e| format!("{}: {e}", name(file)))
 }
 
+fn check_disks(files: &[PathBuf]) -> Result<(), String> {
+    for file in files {
+        if kind(file)? != Kind::Disk {
+            return Err(format!("{} is not a disk", name(file)));
+        }
+    }
+    Ok(())
+}
+
 fn read_tape(file: &Path) -> Result<Tape, String> {
     Tape::from_image(&read(file)?).map_err(|e| format!("{}: {e}", name(file)))
 }
 
 impl Session {
     /// Switches on a new machine and starts the files: at most one program and one cartridge,
-    /// and any number of disks and tapes.
-    pub fn start(hardware: &Hardware, files: &[PathBuf]) -> Result<Self, String> {
+    /// and any number of disks and tapes. If there are disks for drive 9, it is connected.
+    pub fn start(
+        hardware: &Hardware,
+        files: &[PathBuf],
+        disks_9: &[PathBuf],
+    ) -> Result<Self, String> {
         let (mut program, mut cartridge) = (None, None);
         let (mut disks, mut tapes) = (Vec::new(), Vec::new());
         for file in files {
@@ -91,8 +107,9 @@ impl Session {
                 ));
             }
         }
-        if hardware.drive.is_none() && !disks.is_empty() {
-            return Err("Disks need the drive's ROM, dos1541.bin".into());
+        check_disks(disks_9)?;
+        if hardware.drive.is_none() && !(disks.is_empty() && disks_9.is_empty()) {
+            return Err(NO_ROM.into());
         }
 
         let mut state = match cartridge.or(program).or(disks.first()).or(tapes.first()) {
@@ -112,8 +129,13 @@ impl Session {
         if let Some(rom) = &hardware.drive {
             c64.connect_drive(rom.clone());
         }
-        let disks = Disks::new(disks);
-        let disk = disks.load()?;
+        let disks = [Disks::new(disks), Disks::new(disks_9.to_vec())];
+        let disk = disks[0].load()?;
+        // The drive needs time to start up, so this comes before the program.
+        if let (Some(disk), Some(rom)) = (disks[1].load()?, &hardware.drive) {
+            c64.connect_drive(rom.clone());
+            c64.memory.drives[1].insert(Some(disk));
+        }
         // A cartridge may have its own menu or game, so it is left to the user what to load.
         let insert_only = program.is_some() || cartridge.is_some();
         if let Some(file) = tapes.first() {
@@ -124,7 +146,7 @@ impl Session {
                 c64.start_tape(tape)?;
             }
         }
-        match (disk, &mut c64.memory.drive) {
+        match (disk, c64.memory.drives.first_mut()) {
             (Some(disk), Some(drive)) if insert_only => {
                 drive.insert(Some(disk));
             }
@@ -149,8 +171,43 @@ impl Session {
         })
     }
 
+    /// Replaces the disks in drive 8 (index 0) or 9 (index 1), which is connected if necessary.
+    pub fn insert_disks(
+        &mut self,
+        hardware: &Hardware,
+        index: usize,
+        files: &[PathBuf],
+    ) -> Result<String, String> {
+        check_disks(files)?;
+        let rom = hardware.drive.as_ref().ok_or(NO_ROM)?;
+        let disks = Disks::new(files.to_vec());
+        let disk = disks.load()?;
+        while self.c64.memory.drives.len() <= index {
+            self.c64.connect_drive(rom.clone());
+        }
+        let drive = &mut self.c64.memory.drives[index];
+        self.disks[index].save(drive)?;
+        drive.insert(disk);
+        self.disks[index] = disks;
+        Ok(self.disk_message(index))
+    }
+
+    fn disk_message(&self, index: usize) -> String {
+        let drive = if index == 0 {
+            "Disk"
+        } else {
+            "Disk in drive 9"
+        };
+        format!("{drive}: {}", self.disks[index].name())
+    }
+
+    /// The disks of drive 9, for starting over.
+    pub fn disks_9(&self) -> Vec<PathBuf> {
+        self.disks[1].files().to_vec()
+    }
+
     /// Replaces the disks or tapes but lets the machine run on.
-    pub fn insert(&mut self, files: &[PathBuf]) -> Result<String, String> {
+    pub fn insert(&mut self, hardware: &Hardware, files: &[PathBuf]) -> Result<String, String> {
         if files.iter().all(|file| kind(file) == Ok(Kind::Tape)) {
             let tape = files.first().map(|file| read_tape(file)).transpose()?;
             self.c64.memory.datasette.insert(tape);
@@ -158,27 +215,25 @@ impl Session {
             self.tape = 0;
             return Ok(format!("Tape: {}", self.tape_name()));
         }
-        for file in files {
-            if kind(file)? != Kind::Disk {
-                return Err(format!("{} can't be inserted", name(file)));
-            }
-        }
-        let drive = self.c64.memory.drive.as_mut();
-        let drive = drive.ok_or("Disks need the drive's ROM, dos1541.bin")?;
-        self.disks.save(drive)?;
-        let disks = Disks::new(files.to_vec());
-        drive.insert(disks.load()?);
-        self.disks = disks;
-        Ok(format!("Disk: {}", self.disks.name()))
+        self.insert_disks(hardware, 0, files)
+    }
+
+    /// Changes to the next disk in drive 9.
+    pub fn next_in_drive_9(&mut self) -> Result<Option<String>, String> {
+        let changed = match self.c64.memory.drives.get_mut(1) {
+            Some(drive) => self.disks[1].next(drive)?,
+            None => false,
+        };
+        Ok(changed.then(|| self.disk_message(1)))
     }
 
     /// Changes to the next disk, or the next tape if there is only one disk or none. Returns
     /// what to tell the user, if anything happened.
     pub fn next(&mut self) -> Result<Option<String>, String> {
-        if let Some(drive) = &mut self.c64.memory.drive
-            && self.disks.next(drive)?
+        if let Some(drive) = self.c64.memory.drives.first_mut()
+            && self.disks[0].next(drive)?
         {
-            return Ok(Some(format!("Disk: {}", self.disks.name())));
+            return Ok(Some(self.disk_message(0)));
         }
         if self.tapes.len() < 2 {
             return Ok(None);
@@ -196,9 +251,9 @@ impl Session {
             .map_or(String::new(), |file| name(file))
     }
 
-    /// The disk's name, or else the tape's.
+    /// The name of the disk in drive 8, or else the tape's.
     fn media_name(&self) -> String {
-        match self.disks.name() {
+        match self.disks[0].name() {
             disk if disk.is_empty() => self.tape_name(),
             disk => disk,
         }
@@ -228,8 +283,8 @@ impl Session {
 
     /// Writes what the program changed on the disk or cartridge back to their files.
     pub fn save_media(&mut self) -> Result<(), String> {
-        if let Some(drive) = &mut self.c64.memory.drive {
-            self.disks.save(drive)?;
+        for (disks, drive) in self.disks.iter().zip(&mut self.c64.memory.drives) {
+            disks.save(drive)?;
         }
         if let (Some(file), Some(cartridge)) = (&self.cartridge, &mut self.c64.memory.cartridge)
             && cartridge.changed()
@@ -246,7 +301,8 @@ impl Session {
     pub fn save_state(&mut self) -> Result<String, String> {
         // A state fits the disk as it was at that moment.
         self.save_media()?;
-        let data = self.c64.save_state(&self.media_name());
+        let note = format!("{}\n{}", self.media_name(), self.disks[1].name());
+        let data = self.c64.save_state(&note);
         replace(&self.state, &data).map_err(|e| format!("Not saved: {e}"))?;
         Ok(format!("Saved {}", name(&self.state)))
     }
@@ -257,15 +313,21 @@ impl Session {
         }
         let data = read(&self.state)?;
         let error = |e| format!("Not loaded: {e}");
-        let saved_with = self.c64.load_state(&data).map_err(error)?;
+        let note = self.c64.load_state(&data).map_err(error)?;
+        let (saved_with, disk_9) = note.split_once('\n').unwrap_or((&note, ""));
+        if let Some(drive) = self.c64.memory.drives.get_mut(1)
+            && disk_9 != self.disks[1].name()
+            && !self.disks[1].change_to(disk_9, drive)?
+        {
+            return Ok(format!("Loaded. It was saved with {disk_9} in drive 9"));
+        }
         if saved_with != self.media_name() {
-            let drive = self.c64.memory.drive.as_mut();
-            let found = match drive {
-                Some(drive) => self.disks.change_to(&saved_with, drive)?,
+            let found = match self.c64.memory.drives.first_mut() {
+                Some(drive) => self.disks[0].change_to(saved_with, drive)?,
                 None => false,
             };
-            if !found && !self.change_tape(&saved_with)? {
-                return Ok(match saved_with.as_str() {
+            if !found && !self.change_tape(saved_with)? {
+                return Ok(match saved_with {
                     "" => "Loaded. It was saved without a disk".into(),
                     name => format!("Loaded. It was saved with {name}"),
                 });
@@ -288,9 +350,15 @@ impl Session {
 
     /// The end of the window's title: the disk and the drive's light, or the tape.
     pub fn title(&self) -> String {
-        let light = match &self.c64.memory.drive {
-            Some(drive) if drive.light() => " [disk]",
-            _ => "",
+        let light = |index: usize| {
+            let drive = self.c64.memory.drives.get(index);
+            drive.is_some_and(|drive| drive.light())
+        };
+        let light_8 = if light(0) { " [disk]" } else { "" };
+        let drive_9 = match self.disks[1].name().as_str() {
+            "" => String::new(),
+            disk if light(1) => format!(" - 9: {disk} [disk]"),
+            disk => format!(" - 9: {disk}"),
         };
         let datasette = &self.c64.memory.datasette;
         let tape = match datasette.percent() {
@@ -298,8 +366,8 @@ impl Session {
             _ => String::new(),
         };
         match self.media_name().as_str() {
-            "" => light.into(),
-            media => format!(" - {media}{light}{tape}"),
+            "" => format!("{light_8}{drive_9}"),
+            media => format!(" - {media}{light_8}{tape}{drive_9}"),
         }
     }
 }

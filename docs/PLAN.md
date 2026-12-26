@@ -122,8 +122,9 @@ framework.
 
 - `drive-emu-check`: the head moves at once, while a real one takes time to settle.
 - Copy protections that depend on weak bits, or on exact speed changes within a track, won't work.
-- `.g64` images can't be written to.
-- There is one drive, always number 8.
+- Writing uses the track's length in the file, whatever speed the drive is set to. Programs that write
+  a track at an unusual speed won't get it back right.
+- `.d64` images with error information can't be written to.
 - The VIAs' shift registers and handshake outputs are only partly modelled. A 1541 doesn't use
   them.
 
