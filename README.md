@@ -13,7 +13,7 @@ their status and the known gaps.
 |---|---|
 | `crates/c64-app` | The emulator in a window |
 | `crates/c64-core` | The chips and the machine, with no window, audio or file code |
-| `crates/c64-files` | Loading ROMs and saving pictures |
+| `crates/c64-files` | Loading ROMs and `.t64` files, saving pictures and sound |
 | `crates/c64-headless` | Command-line runner for tests and debugging |
 | `docs` | Project documentation |
 | `scripts` | Development scripts |
@@ -79,6 +79,7 @@ Alt+S saves the machine's state, and Alt+L goes back to it, also after closing t
 state is kept next to the game, as `game.d64.state` for example, and each save replaces the last.
 It holds no ROMs, cartridge or disk contents, so start the emulator with the same files before
 loading it. What a game saved on its disk stays there when you load an older state.
+A newer version of the emulator may refuse states that an older one saved.
 
 Add `--c64c` for a C64C, whose later chips (VIC-II 8565, SID 8580 and CIA 6526A) differ in details:
 
@@ -141,7 +142,7 @@ powershell -ExecutionPolicy Bypass -File scripts/fetch-test-data.ps1
 cargo test --workspace
 ```
 
-The scripts are only needed once, and the test suites take about 1.2 GB unpacked. Tests fail
+The scripts are only needed once, and the test suites take about 1.3 GB unpacked. Tests fail
 without those files, except the ones that need the original ROMs, which are skipped. Those include
 all the VICE programs. A full run takes 15 to 25 minutes.
 
