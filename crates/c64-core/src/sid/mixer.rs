@@ -1,5 +1,7 @@
-//! The analogue half of the SID: filter, volume and the C64's output stage. This follows the
-//! simple linear model of early reSID versions, for an average 6581.
+//! The analogue half of the SID: filter, volume and the C64's output stage. This is an average
+//! 6581, after the circuit analysis and measurements published by the reSID project.
+//!
+//! Signals are in volts from the operating point of the chip's amplifiers.
 
 use crate::machine::CLOCK_HZ;
 use std::f32::consts::TAU;
@@ -39,23 +41,45 @@ const CUTOFF: &[(u16, f32)] = &[
 /// The filter becomes unstable above this frequency.
 const MAX_CUTOFF: f32 = 16_000.0;
 
+/// Cutoff is set by a transistor. For small signals it is a resistor, whose conductance grows with
+/// the control voltage above its threshold: by this many Hz for each volt.
+const HZ_PER_VOLT: f32 = 7_800.0;
+/// Cutoff register value where the control voltage reaches the threshold, and volts per step.
+const THRESHOLD: f32 = 700.0;
+const VOLTS_PER_STEP: f32 = 3.5 / 2047.0;
+
+/// What the not quite ideal amplifiers add to the damping. An estimate.
+const EXTRA_DAMPING: f32 = 0.2;
+/// The amplifiers are linear up to the first voltage and can't go beyond the second. An estimate
+/// from their 12 V supply.
+const LINEAR_SWING: f32 = 2.5;
+const MAX_SWING: f32 = 5.0;
+
+/// Resistor values that the resonance and volume bits switch, lowest bit first.
+const RESONANCE_RESISTORS: [f32; 4] = [7.0, 3.5, 2.0, 1.0];
+const VOLUME_RESISTORS: [f32; 4] = [8.75, 4.25, 2.0, 1.0];
+
 // The output stage passes about 16 Hz to 16 kHz.
 const OUTPUT_LOW_PASS: f32 = 1e5 / CLOCK_HZ as f32;
 const OUTPUT_HIGH_PASS: f32 = 100.0 / CLOCK_HZ as f32;
 
-/// Waveform value at which a 6581 voice is silent, and the constant level each voice adds. The
-/// volume register scales that level, which is how programs play samples through it.
-const WAVE_ZERO: f32 = 0x380 as f32;
-const VOICE_LEVEL: f32 = 0x800 as f32 * 255.0;
-const MIXER_LEVEL: f32 = -(0xFFF as f32) * 255.0 / 18.0;
+/// Range of one voice, and its level when silent, which the volume register scales too. That is
+/// how programs play samples through it.
+const VOICE_SWING: f32 = 1.5;
+const VOICE_LEVEL: f32 = VOICE_SWING / 2.0;
+const MIXER_LEVEL: f32 = -VOICE_SWING / 18.0;
+/// Waveform at which a 6581 voice is silent, as part of the full range.
+const WAVE_ZERO: f32 = 0x380 as f32 / 4095.0;
 /// Loudest signal, for scaling to -1..1.
-const FULL_SCALE: f32 = 4095.0 * 255.0 * 3.0;
+const FULL_SCALE: f32 = 3.0 * VOICE_SWING;
 
 #[derive(Clone, Debug)]
 pub(super) struct Mixer {
     cutoff: u16,
-    /// Cutoff as a step size per cycle, and damping.
+    /// Cutoff as a step size per cycle for small signals, and the volts between the transistor's
+    /// control voltage and its threshold.
     step: f32,
+    margin: f32,
     damping: f32,
     /// Bit per voice that goes through the filter.
     routing: u8,
@@ -68,6 +92,9 @@ pub(super) struct Mixer {
     low: f32,
     output_low: f32,
     output_high: f32,
+
+    wave_levels: Vec<f32>,
+    envelope_levels: Vec<f32>,
 }
 
 impl Mixer {
@@ -75,6 +102,7 @@ impl Mixer {
         let mut mixer = Mixer {
             cutoff: 0,
             step: 0.0,
+            margin: 0.0,
             damping: 0.0,
             routing: 0,
             mode: 0,
@@ -84,6 +112,8 @@ impl Mixer {
             low: 0.0,
             output_low: 0.0,
             output_high: 0.0,
+            wave_levels: converter_levels(12),
+            envelope_levels: converter_levels(8),
         };
         mixer.update_step();
         mixer.write_resonance(0);
@@ -102,12 +132,13 @@ impl Mixer {
 
     pub(super) fn write_resonance(&mut self, value: u8) {
         self.routing = value & 0x07;
-        self.damping = 1.0 / (0.707 + (value >> 4) as f32 / 15.0);
+        // A set bit takes its resistor out of the damping path.
+        self.damping = EXTRA_DAMPING + conductance(!value >> 4, RESONANCE_RESISTORS);
     }
 
     pub(super) fn write_mode(&mut self, value: u8) {
         self.mode = value >> 4;
-        self.volume = (value & 0x0F) as f32 / 15.0;
+        self.volume = conductance(value, VOLUME_RESISTORS) / conductance(0x0F, VOLUME_RESISTORS);
     }
 
     fn update_step(&mut self) {
@@ -118,13 +149,15 @@ impl Mixer {
             None => y0,
         };
         self.step = TAU * frequency.min(MAX_CUTOFF) / CLOCK_HZ as f32;
+        self.margin = ((self.cutoff as f32 - THRESHOLD) * VOLTS_PER_STEP).abs();
     }
 
     /// Runs one cycle. Each voice has a 12-bit waveform and an 8-bit envelope.
     pub(super) fn tick(&mut self, voices: [(u16, u8); 3]) -> f32 {
         let (mut filtered, mut direct) = (0.0, 0.0);
         for (n, &(wave, envelope)) in voices.iter().enumerate() {
-            let signal = (wave as f32 - WAVE_ZERO) * envelope as f32 + VOICE_LEVEL;
+            let wave = self.wave_levels[wave as usize] - WAVE_ZERO;
+            let signal = VOICE_SWING * wave * self.envelope_levels[envelope as usize] + VOICE_LEVEL;
             if self.routing & 1 << n != 0 {
                 filtered += signal;
             } else if n != 2 || self.mode & 0x08 == 0 {
@@ -132,9 +165,9 @@ impl Mixer {
             }
         }
 
-        self.band -= self.step * self.high;
-        self.low -= self.step * self.band;
-        self.high = self.band * self.damping - self.low - filtered;
+        self.band = limit(self.band - self.through_transistor(self.high));
+        self.low = limit(self.low - self.through_transistor(self.band));
+        self.high = limit(self.band * self.damping - self.low - filtered);
         for (bit, signal) in [(1, self.low), (2, self.band), (4, self.high)] {
             if self.mode & bit != 0 {
                 direct -= signal;
@@ -146,4 +179,54 @@ impl Mixer {
         self.output_high += OUTPUT_HIGH_PASS * (self.output_low - self.output_high);
         self.output_low - self.output_high
     }
+
+    /// How far a signal moves the next stage in one cycle.
+    ///
+    /// The transistor's gate gets the average of the control voltage and the signal, which cancels
+    /// its curved response while the signal is small. A signal of more than twice the margin
+    /// leaves that range at one end, and more current flows. This is why loud notes open the
+    /// filter of a 6581, most of all at low cutoff frequencies.
+    fn through_transistor(&self, signal: f32) -> f32 {
+        let excess = (signal.abs() / 2.0 - self.margin).max(0.0);
+        let extra = TAU * HZ_PER_VOLT / CLOCK_HZ as f32 / 2.0 * excess * excess;
+        self.step * signal + extra.copysign(signal)
+    }
+}
+
+/// An amplifier's output, which bends towards its limit.
+fn limit(voltage: f32) -> f32 {
+    let over = voltage.abs() - LINEAR_SWING;
+    if over <= 0.0 {
+        return voltage;
+    }
+    let room = MAX_SWING - LINEAR_SWING;
+    (LINEAR_SWING + room * over / (room + over)).copysign(voltage)
+}
+
+/// Total conductance of the resistors whose bits are set.
+fn conductance(bits: u8, resistors: [f32; 4]) -> f32 {
+    (0..4)
+        .filter(|bit| bits & 1 << bit != 0)
+        .map(|bit| 1.0 / resistors[bit])
+        .sum()
+}
+
+/// Output of a digital to analogue converter for every input, from 0 to 1. It is a ladder of
+/// resistors R with a resistor 2R to each bit. On the 6581 these don't match well, and the one
+/// that should end the ladder is missing, so the steps are uneven.
+fn converter_levels(bits: u32) -> Vec<f32> {
+    const BIT_RESISTOR: f64 = 2.2;
+    (0..1u32 << bits)
+        .map(|value| {
+            let bit = |n: u32| (value >> n & 1) as f64;
+            let (mut voltage, mut resistance) = (bit(0), BIT_RESISTOR);
+            for n in 1..bits {
+                resistance += 1.0;
+                let total = resistance + BIT_RESISTOR;
+                voltage = (voltage * BIT_RESISTOR + bit(n) * resistance) / total;
+                resistance = resistance * BIT_RESISTOR / total;
+            }
+            voltage as f32
+        })
+        .collect()
 }

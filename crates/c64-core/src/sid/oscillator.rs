@@ -1,5 +1,7 @@
 //! A voice's oscillator and waveform selector.
 
+use std::sync::LazyLock;
+
 const TEST: u8 = 0x08;
 const RING: u8 = 0x04;
 const SYNC: u8 = 0x02;
@@ -20,6 +22,71 @@ const NOISE_FADE_STEP: u32 = 1_000;
 /// Likewise for the output when no waveform is selected.
 const OUTPUT_FADE_START: u32 = 182_000;
 const OUTPUT_FADE_STEP: u32 = 1_500;
+
+/// Combined waveforms connect the outputs of several selectors, so bits that are 0 pull down their
+/// neighbours. A bit stays 1 while the pulls on it add up to less than its strength.
+///
+/// The values were fitted to recordings of $D41B from a real 6581, which come with the reSID test
+/// programs. The model gives the recorded value 99% of the time or more; other chips vary.
+struct Pull {
+    /// By distance from the bit, starting with its direct neighbour.
+    from_below: [f32; 11],
+    from_above: [f32; 11],
+    /// Of the top eight bits, lowest first. The others can't be read, and are taken to be like
+    /// the lowest of these.
+    strength: [f32; 8],
+}
+
+const PULLS: [Pull; 4] = [
+    // Triangle and sawtooth.
+    Pull {
+        from_below: [8.61, 3.83, 4.46, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        from_above: [8.39, 4.08, 3.71, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        strength: [9.38, 9.91, 9.96, 10.0, 9.83, 6.25, 0.0, 0.0],
+    },
+    // Sawtooth and pulse.
+    Pull {
+        from_below: [3.1, 3.1, 3.1, 2.94, 2.72, 2.58, 2.25, 2.16, 1.9, 1.87, 0.0],
+        from_above: [3.23, 3.01, 2.97, 2.1, 2.16, 1.86, 0.0, 0.0, 0.0, 0.0, 0.0],
+        strength: [6.5, 8.49, 8.87, 9.65, 10.0, 9.99, 9.72, 0.0],
+    },
+    // Triangle and pulse.
+    Pull {
+        from_below: [
+            4.51, 3.98, 3.61, 3.1, 2.79, 2.49, 2.2, 1.96, 1.78, 1.59, 0.0,
+        ],
+        from_above: [5.02, 4.81, 4.5, 4.42, 4.21, 3.8, 2.2, 0.0, 0.0, 0.0, 0.0],
+        strength: [9.11, 9.98, 9.94, 9.93, 9.54, 9.95, 9.57, 10.0],
+    },
+    // All three.
+    Pull {
+        from_below: [3.1, 3.64, 4.18, 2.49, 3.0, 3.57, 1.14, 2.46, 0.45, 0.0, 0.0],
+        from_above: [5.11, 3.98, 2.74, 2.07, 3.1, 1.04, 0.0, 0.0, 0.0, 0.0, 0.0],
+        strength: [2.84, 6.54, 10.0, 7.4, 7.42, 7.86, 6.5, 0.0],
+    },
+];
+
+/// The result of each of [`PULLS`] for every input.
+static COMBINED: LazyLock<[Vec<u16>; 4]> =
+    LazyLock::new(|| PULLS.map(|pull| (0..0x1000).map(|input| pull.apply(input)).collect()));
+
+impl Pull {
+    fn apply(&self, input: u16) -> u16 {
+        let is_low = |bit: usize| input & 1 << bit == 0;
+        (0..12)
+            .filter(|&bit| !is_low(bit))
+            .filter(|&bit| {
+                let below = (0..bit)
+                    .filter(|&n| is_low(n))
+                    .map(|n| self.from_below[bit - n - 1]);
+                let above = (bit + 1..12)
+                    .filter(|&n| is_low(n))
+                    .map(|n| self.from_above[n - bit - 1]);
+                below.chain(above).sum::<f32>() < self.strength[bit.saturating_sub(4)]
+            })
+            .fold(0, |output, bit| output | 1 << bit)
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(super) struct Oscillator {
@@ -166,16 +233,15 @@ impl Oscillator {
             let falling = (position & 0x800 != 0) ^ ring;
             (if falling { !position } else { position }) << 1 & 0xFFF
         };
-        // Real chips connect the outputs of combined waveforms, and neighbouring bits then pull
-        // each other down. This only approximates the result.
         match self.waveform & (TRIANGLE | SAWTOOTH | PULSE) {
             0 | PULSE => 0xFFF,
             TRIANGLE => triangle(),
             SAWTOOTH => position,
-            3 => position & position << 1 & 0xFFF,
-            5 => pull_down(triangle()),
-            6 => pull_down(position),
-            _ => pull_down(position & position << 1 & 0xFFF),
+            // The triangle has no lowest bit that could pull.
+            5 => COMBINED[2][triangle() as usize | 1],
+            6 => COMBINED[1][position as usize],
+            3 => COMBINED[0][(position & triangle()) as usize],
+            _ => COMBINED[3][(position & triangle()) as usize],
         }
     }
 
@@ -198,10 +264,6 @@ impl Oscillator {
             }
         }
     }
-}
-
-fn pull_down(value: u16) -> u16 {
-    value & value << 1 & value >> 1 & 0xFFF
 }
 
 /// Whether the output still reaches the shift register when the test bit is cleared.

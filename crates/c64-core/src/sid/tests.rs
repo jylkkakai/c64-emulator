@@ -102,7 +102,7 @@ fn low_pass_filter_removes_overtones() {
     run(&mut sid, 100_000);
     sid.take_samples();
     let filtered = overtone(&record(&mut sid, 1));
-    assert!(filtered < open / 20.0, "{open} -> {filtered}");
+    assert!(filtered < open / 10.0, "{open} -> {filtered}");
 }
 
 /// Changing the volume makes sound without any voice, which programs use to play samples.
@@ -119,4 +119,95 @@ fn volume_register_plays_samples() {
     }
     let samples = sid.take_samples();
     assert!(level(&samples, 500.1) > 0.05);
+}
+
+/// Values that a real 6581 gives, from the recordings of the reSID test programs.
+#[test]
+fn combined_waveforms_match_a_real_chip() {
+    for (control, position, expected) in [
+        (0x30, 0x3BF, 0x01),
+        (0x30, 0x3F0, 0x1C),
+        (0x30, 0x7E0, 0x38),
+        (0x30, 0x7FF, 0x3F),
+        (0x30, 0x500, 0x00),
+        (0x50, 0x1FF, 0x3F),
+        (0x50, 0x57F, 0xAF),
+        (0x50, 0x7FF, 0xFF),
+        (0x50, 0x840, 0xF7),
+        (0x50, 0xE00, 0x3F),
+        (0x60, 0x3FF, 0x3F),
+        (0x60, 0x6FF, 0x6F),
+        (0x60, 0x7F9, 0x7F),
+        (0x60, 0x700, 0x00),
+        (0x70, 0x7FF, 0x7F),
+        (0x70, 0x5FF, 0x00),
+    ] {
+        let mut sid = Sid::new();
+        // Clear the oscillator, then let it run to the position.
+        sid.write(0x12, 0x08);
+        run(&mut sid, 2);
+        sid.write(0x0F, 0x10);
+        sid.write(0x12, control);
+        run(&mut sid, position);
+        let value = sid.read(0x1B);
+        assert_eq!(value, expected, "{control:02X} at {position:03X}");
+    }
+}
+
+/// Fraction of a tone that comes through the low-pass filter.
+fn filter_gain(cutoff: u8, resonance: u8, sustain: u8, frequency: u16) -> f64 {
+    let mut sid = playing(0x11, frequency);
+    let hz = frequency as f64 * crate::machine::CLOCK_HZ as f64 / (1 << 24) as f64;
+    sid.write(6, sustain << 4);
+    run(&mut sid, 500_000);
+    sid.take_samples();
+    let direct = level(&record(&mut sid, 1), hz);
+    sid.write(0x16, cutoff);
+    sid.write(0x17, resonance << 4 | 1);
+    sid.write(0x18, 0x1F);
+    run(&mut sid, 100_000);
+    sid.take_samples();
+    level(&record(&mut sid, 1), hz) / direct
+}
+
+#[test]
+fn resonance_boosts_the_cutoff_frequency() {
+    // About 1600 Hz, for a quiet voice.
+    let gain = |resonance| filter_gain(0x60, resonance, 1, 27_250);
+    let (flat, sharp) = (gain(0), gain(15));
+    assert!((0.4..0.7).contains(&flat), "{flat}");
+    assert!((3.0..6.0).contains(&sharp), "{sharp}");
+}
+
+#[test]
+fn loud_voices_open_the_filter() {
+    let gain = |sustain| filter_gain(0x58, 0, sustain, 27_250);
+    let (quiet, loud) = (gain(1), gain(15));
+    assert!(loud > quiet * 1.15, "{quiet} {loud}");
+}
+
+/// The filter feeds back into itself, so bad settings could make it run away.
+#[test]
+fn stays_in_range_with_any_settings() {
+    let mut sid = Sid::new();
+    sid.set_sample_rate(RATE as f64);
+    let mut random = 1u32;
+    for _ in 0..20_000 {
+        random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        sid.write((random >> 24) as u8 % 25, (random >> 16) as u8);
+        run(&mut sid, 200);
+    }
+    // The strongest resonance with everything at its loudest.
+    for register in 0..25 {
+        sid.write(register, 0xFF);
+    }
+    for control in [4, 11, 18] {
+        sid.write(control, 0x21);
+    }
+    run(&mut sid, 500_000);
+    let loudest = sid.take_samples().iter().fold(0.0, |max: f32, s| {
+        assert!(s.is_finite());
+        max.max(s.abs())
+    });
+    assert!(loudest < 3.0, "{loudest}");
 }

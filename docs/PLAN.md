@@ -24,7 +24,7 @@ Each phase ends with a check that must pass before the next one starts.
 | 4 | Sprites, scrolling, bitmap modes, collisions, joystick, `.prg` loading | Selected VICE test programs match their reference images; a few simple games are playable | done |
 | 5 | SID voices, envelopes, approximate filter, audio output | Register-level tests pass; pitch is measured from rendered audio; a listening check | done |
 | 6 | `.d64` images and cycle-level 1541 emulation | Standard loading works, then a selection of fast loaders | done |
-| 7 | Accuracy: VIC-II and CIA edge cases, SID filter | The VICE test pass rate rises without regressions | CPU, CIA, interrupts and VIC-II done; SID open |
+| 7 | Accuracy: VIC-II and CIA edge cases, SID filter | The VICE test pass rate rises without regressions | done |
 
 Phases 0-5 give the basic version. Phases 6-7 are open-ended.
 
@@ -76,9 +76,14 @@ pass.
 
 - The other 5, in `vice-sid-failing.txt`, change the noise register through combined waveforms and
   the test bit, which hardly any program does.
-- Combined waveforms are approximated, so instruments that use them sound different.
-- The filter is a simple linear model of an average chip. Real 6581s distort, and differ from each
-  other.
+- Combined waveforms come from a model of how the bits pull each other down, fitted to the recordings
+  in `resid-test/oscsample0-6581wf*.dat` and `oscsample1-*` (VICE test programs). It gives the
+  recorded value for 98.9% of the oscillator positions with triangle and pulse, and at least 99.7%
+  with the others. Chips differ from each other here.
+- The filter follows the circuit in the reSID project's documentation: the resonance and volume
+  resistors, the cutoff transistors that loud signals open further, and the uneven converters. The
+  cutoff curve is one measured chip. How far the amplifiers swing and how much they damp the
+  resonance are estimates, and nothing here was compared with recordings of a real filter.
 - The paddle inputs always read as not connected.
 
 ## Known disk drive gaps
