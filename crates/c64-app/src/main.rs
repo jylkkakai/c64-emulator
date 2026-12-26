@@ -9,36 +9,38 @@ mod native;
 mod session;
 
 use audio::Audio;
-use c64_core::machine::{CLOCK_HZ, CYCLES_PER_LINE, LINES};
+use c64_core::machine::{CLOCK_HZ, CYCLES_PER_LINE, Chips, LINES};
 use c64_core::video::{FRAME_HEIGHT, FRAME_WIDTH, PALETTE};
 use joystick::Joystick;
 use message::Message;
 use minifb::{Key, KeyRepeat, ScaleMode, Window, WindowOptions};
 use native::Native;
-use session::{RomSet, Session};
+use session::{Hardware, Session};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-const USAGE: &str =
-    "Usage: c64 [--roms FOLDER] [CARTRIDGE.crt] [FILE.prg | .t64 | .tap | .d64 | .g64 ...]";
+const USAGE: &str = "Usage: c64 [--c64c] [--roms FOLDER] [CARTRIDGE.crt] [FILE.prg | .t64 | .tap | .d64 | .g64 ...]";
 
 fn run() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
+    let mut chips = Chips::C64;
     let mut folder = c64_files::default_rom_folder();
     let mut files = Vec::new();
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--c64c" => chips = Chips::C64C,
             "--roms" => folder = PathBuf::from(args.next().ok_or(USAGE)?),
             option if option.starts_with('-') => return Err(USAGE.into()),
             file => files.push(PathBuf::from(file)),
         }
     }
-    let roms = RomSet {
+    let hardware = Hardware {
+        chips,
         roms: c64_files::load_roms(&folder)?,
         drive: c64_files::load_drive_rom(&folder)?,
     };
-    let mut session = Session::start(&roms, &files)?;
+    let mut session = Session::start(&hardware, &files)?;
 
     let mut audio = match Audio::new() {
         Ok(audio) => {
@@ -80,7 +82,7 @@ fn run() -> Result<(), String> {
             results.push(if drop.shift {
                 session.insert(&drop.files)
             } else {
-                restart(&mut session, &roms, &drop.files, audio.as_ref())
+                restart(&mut session, &hardware, &drop.files, audio.as_ref())
             });
         }
         let pressed = |key| window.is_key_pressed(key, KeyRepeat::No);
@@ -158,7 +160,7 @@ fn run() -> Result<(), String> {
         for (pixel, &color) in pixels.iter_mut().zip(c64.frame()) {
             *pixel = PALETTE[color as usize];
         }
-        message.draw(&mut pixels, &roms.roms.character);
+        message.draw(&mut pixels, &hardware.roms.character);
         let speed = if fast { " [full speed]" } else { "" };
         let new_title = format!("{}{}{speed}", joystick.title(), session.title());
         if new_title != title {
@@ -184,13 +186,13 @@ fn run() -> Result<(), String> {
 /// Starts over with other files. If that fails, the old machine runs on.
 fn restart(
     session: &mut Session,
-    roms: &RomSet,
+    hardware: &Hardware,
     files: &[PathBuf],
     audio: Option<&Audio>,
 ) -> Result<String, String> {
     // The same file may be used again, so changes must be saved first.
     session.save_media()?;
-    *session = Session::start(roms, files)?;
+    *session = Session::start(hardware, files)?;
     if let Some(audio) = audio {
         session.c64.memory.sid.set_sample_rate(audio.sample_rate());
     }

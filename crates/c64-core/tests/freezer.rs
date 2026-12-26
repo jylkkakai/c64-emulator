@@ -1,8 +1,7 @@
 //! The freeze button, with small made-up ROMs instead of a real cartridge's.
 
 use c64_core::cartridge::Cartridge;
-use c64_core::cia::CiaModel;
-use c64_core::machine::C64;
+use c64_core::machine::{C64, Chips};
 use c64_core::memory::Roms;
 
 const COUNTER: usize = 0x0400;
@@ -36,7 +35,7 @@ fn freezing_and_letting_go() {
         kernal,
         character: Box::new([0; 0x1000]),
     };
-    let mut c64 = C64::new(roms, Some(action_replay()), CiaModel::Mos6526);
+    let mut c64 = C64::new(roms, Some(action_replay()), Chips::C64);
     c64.memory.ram[MARK] = 0;
     c64.run_frame();
     for _ in 0..2 {

@@ -3,7 +3,7 @@
 
 use super::{
     BMM, CONTROL_1, CONTROL_2, CSEL, ECM, MCM, SPRITE_EXPAND_X, SPRITE_MULTICOLOR, SPRITE_PRIORITY,
-    Vic,
+    Vic, VicModel,
 };
 use crate::video::{FRAME_HEIGHT, FRAME_WIDTH};
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,8 @@ const BACKGROUND: u8 = 0x21;
 const SPRITE_COLOR_1: u8 = 0x25;
 const SPRITE_COLOR_2: u8 = 0x26;
 const SPRITE_COLOR: u8 = 0x27;
+
+const LIGHT_GREY: u8 = 15;
 
 /// X coordinate of the first pixel of a cycle, as sprites count it.
 pub(super) fn beam_x(cycle: u8) -> u16 {
@@ -55,6 +57,8 @@ pub(super) struct Pixels {
     pixel: u8,
     /// Mode bits as the pipeline sees them.
     mode_1: u8,
+    /// On the newer chip: what they become in the next cycle.
+    next_mode_1: u8,
     multicolor: bool,
     multicolor_shift: bool,
 
@@ -70,6 +74,8 @@ pub(super) struct Pixels {
     border: bool,
     /// The colour registers one cycle ago.
     old_colors: [u8; 15],
+    /// The colour register that was just written, counted from $D020.
+    pub(super) written_color: Option<u8>,
 }
 
 impl Vic {
@@ -88,8 +94,15 @@ impl Vic {
         let control_1 = self.registers[CONTROL_1] & (ECM | BMM);
         let multicolor = self.registers[CONTROL_2] & MCM != 0;
         let p = &mut self.pixels;
-        let changing =
-            p.mode_1 != control_1 || p.multicolor != multicolor || p.multicolor_shift != multicolor;
+        let old_mode_1 = p.mode_1;
+        let late = self.model == VicModel::Mos8565;
+        if late {
+            p.mode_1 = std::mem::replace(&mut p.next_mode_1, control_1);
+        }
+        let changing = old_mode_1 != control_1
+            || p.mode_1 != control_1
+            || p.multicolor != multicolor
+            || p.multicolor_shift != multicolor;
         if !changing && p.waiting[1].pattern == 0 && p.current.pattern == 0 && p.pixel == 0 {
             // Nothing but background, as in the borders. Only a new cell can change its colour.
             let before = p.graphics_color();
@@ -103,9 +116,16 @@ impl Vic {
         }
         for (i, color) in colors.iter_mut().enumerate() {
             let p = &mut self.pixels;
-            // Mode bits turn on sooner than they turn off.
             match i {
                 _ if !changing => {}
+                // The newer chip changes all bits of a register at once.
+                4 if late => p.multicolor = multicolor,
+                7 if late => {
+                    p.color_phase &= p.multicolor_shift || !multicolor;
+                    p.multicolor_shift = multicolor;
+                }
+                _ if late => {}
+                // On the older chip mode bits turn on sooner than they turn off.
                 4 => {
                     p.multicolor = multicolor || p.multicolor && p.mode_1 & ECM != 0;
                     p.mode_1 |= control_1;
@@ -151,6 +171,13 @@ impl Vic {
             if p.pixel & 2 != 0 {
                 *foreground |= 0x80 >> i;
             }
+            if late && i == 0 && old_mode_1 & ECM != 0 && (p.pixel & 2 == 0 || p.x_scroll != 0) {
+                // This part of a change arrives one pixel later.
+                let new = p.mode_1;
+                p.mode_1 |= old_mode_1;
+                *color = p.graphics_color();
+                p.mode_1 = new;
+            }
         }
         self.next_cell();
     }
@@ -194,13 +221,17 @@ impl Vic {
             return;
         }
         let mut collisions = (0, 0);
+        let late = self.model == VicModel::Mos8565;
 
         for (i, color) in colors.iter_mut().enumerate() {
             let p = &mut self.pixels;
             match i {
+                2 if late => p.active &= !second,
                 3 => p.halted |= first,
                 4 => {
-                    p.active &= !second;
+                    if !late {
+                        p.active &= !second;
+                    }
                     if cycle == 58 {
                         p.pending = self.sprites_shown;
                     }
@@ -208,14 +239,28 @@ impl Vic {
                 6 => {
                     p.priority = self.registers[SPRITE_PRIORITY];
                     p.expand_x = self.registers[SPRITE_EXPAND_X];
+                    if late {
+                        let multicolor = self.registers[SPRITE_MULTICOLOR];
+                        let toggled = multicolor ^ p.sprite_multicolor;
+                        for (n, s) in p.sprites.iter_mut().enumerate() {
+                            if toggled & 1 << n != 0 && !s.expand_phase {
+                                s.color_phase = !(multicolor & 1 << n != 0 && s.color_phase);
+                            }
+                        }
+                        p.sprite_multicolor = multicolor;
+                    }
                 }
                 7 => {
-                    let multicolor = self.registers[SPRITE_MULTICOLOR];
-                    let toggled = multicolor ^ p.sprite_multicolor;
-                    for (n, s) in p.sprites.iter_mut().enumerate() {
-                        s.color_phase &= toggled & 1 << n == 0;
+                    if !late {
+                        let multicolor = self.registers[SPRITE_MULTICOLOR];
+                        let toggled = multicolor ^ p.sprite_multicolor;
+                        for (n, s) in p.sprites.iter_mut().enumerate() {
+                            if toggled & 1 << n != 0 {
+                                s.color_phase = multicolor & 1 << n == 0;
+                            }
+                        }
+                        p.sprite_multicolor = multicolor;
                     }
-                    p.sprite_multicolor = multicolor;
                     p.halted &= !second;
                     if second != 0 {
                         let n = second.trailing_zeros() as usize;
@@ -224,7 +269,9 @@ impl Vic {
                 }
                 _ => {}
             }
-            let visible = p.sprite_pixels(x + i as u16);
+            // On the newer chip a pair of bits is cut short if it starts just before the data access.
+            let cut_short = if late && i == 2 { first } else { 0 };
+            let visible = p.sprite_pixels(x + i as u16, cut_short);
             if visible == 0 {
                 continue;
             }
@@ -275,11 +322,15 @@ impl Vic {
     }
 
     /// Looks up colour registers and stores the pixels. The first pixel still gets the colours of
-    /// one cycle ago.
+    /// one cycle ago. On the newer chip, a register that was just written gives light grey there.
     fn output_pixels(&mut self, cycle: u8, mut pixels: [u8; 8]) {
         let mut current = [0; 15];
         current.copy_from_slice(&self.registers[0x20..0x2F]);
-        let old = std::mem::replace(&mut self.pixels.old_colors, current);
+        let mut old = std::mem::replace(&mut self.pixels.old_colors, current);
+        let written = self.pixels.written_color.take();
+        if let (VicModel::Mos8565, Some(register)) = (self.model, written) {
+            old[register as usize] = LIGHT_GREY;
+        }
 
         let row = self.raster.wrapping_sub(FRAME_TOP) as usize;
         let column = cycle.wrapping_sub(FRAME_LEFT) as usize * 8;
@@ -323,7 +374,7 @@ impl Pixels {
     }
 
     /// Advances all sprites by one pixel. Returns those that aren't transparent.
-    fn sprite_pixels(&mut self, x: u16) -> u8 {
+    fn sprite_pixels(&mut self, x: u16, cut_short: u8) -> u8 {
         if self.pending | self.active == 0 {
             return 0;
         }
@@ -341,10 +392,17 @@ impl Pixels {
             if self.halted & bit == 0 {
                 if s.expand_phase {
                     if self.sprite_multicolor & bit == 0 {
-                        s.pixel = (s.shift >> 22) as u8 & 2;
+                        // On the newer chip a multicolour pixel ends before single ones begin.
+                        if s.color_phase {
+                            s.pixel = (s.shift >> 22) as u8 & 2;
+                        }
+                        s.color_phase = true;
                     } else {
                         if s.color_phase {
                             s.pixel = (s.shift >> 22) as u8 & 3;
+                            if cut_short & bit != 0 {
+                                s.pixel &= 2;
+                            }
                         }
                         s.color_phase = !s.color_phase;
                     }

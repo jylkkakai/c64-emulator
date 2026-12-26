@@ -12,5 +12,5 @@ pub mod memory;
 pub mod sid;
 pub mod state;
 pub mod tape;
-mod vic;
+pub mod vic;
 pub mod video;

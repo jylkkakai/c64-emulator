@@ -1,8 +1,7 @@
 //! Boots the whole machine and uses BASIC through the keyboard.
 
-use c64_core::cia::CiaModel;
 use c64_core::keyboard::joystick;
-use c64_core::machine::C64;
+use c64_core::machine::{C64, Chips};
 use std::path::Path;
 
 fn boot(folder: &str) -> C64 {
@@ -11,7 +10,7 @@ fn boot(folder: &str) -> C64 {
         .join(folder);
     let roms = c64_files::load_roms(&folder)
         .unwrap_or_else(|e| panic!("{e}\nRun scripts/fetch-open-roms.ps1 first."));
-    let mut c64 = C64::new(roms, None, CiaModel::Mos6526);
+    let mut c64 = C64::new(roms, None, Chips::C64);
     for _ in 0..500 {
         c64.run_frame();
         if c64.screen_text().contains("READY.") {

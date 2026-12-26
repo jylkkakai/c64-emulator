@@ -1,16 +1,20 @@
 //! Saved states, with the open-source ROMs.
 
 use c64_core::cartridge::Cartridge;
-use c64_core::cia::CiaModel;
 use c64_core::drive::{Disk, ROM_SIZE};
-use c64_core::machine::C64;
+use c64_core::machine::{C64, Chips};
+use c64_core::memory::Roms;
 use std::path::Path;
+
+fn open_roms() -> Roms {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../roms/open");
+    c64_files::load_roms(&folder)
+        .unwrap_or_else(|e| panic!("{e}\nRun scripts/fetch-open-roms.ps1 first."))
+}
 
 /// A machine with a drive whose program only counts, and an EasyFlash that starts turned off.
 fn machine() -> C64 {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../roms/open");
-    let roms = c64_files::load_roms(&folder)
-        .unwrap_or_else(|e| panic!("{e}\nRun scripts/fetch-open-roms.ps1 first."));
+    let roms = open_roms();
     let mut file = b"C64 CARTRIDGE   \0\0\0\x40\x01\0\0\x20\x01\0".to_vec();
     file.resize(0x40, 0);
     file.extend(b"CHIP\0\0\x20\x10\0\0\0\0\xA0\0\x20\0");
@@ -21,7 +25,7 @@ fn machine() -> C64 {
     file.extend(rom);
     let cartridge = Cartridge::from_crt(&file).unwrap();
 
-    let mut c64 = C64::new(roms, Some(cartridge), CiaModel::Mos6526);
+    let mut c64 = C64::new(roms, Some(cartridge), Chips::C64);
     // INC $10, JMP $C000.
     let mut drive_rom = Box::new([0; ROM_SIZE]);
     drive_rom[..5].copy_from_slice(&[0xE6, 0x10, 0x4C, 0, 0xC0]);
@@ -104,7 +108,17 @@ fn wrong_states_are_refused() {
 fn the_layout_has_not_changed() {
     assert_eq!(
         machine().save_state("").len(),
-        278_521,
+        278_537,
         "If the state of the machine changed, increase VERSION in state.rs, then update this size."
     );
+}
+
+/// A saved state brings its own chips, whichever machine loads it.
+#[test]
+fn a_state_keeps_its_chips() {
+    let roms = open_roms();
+    let state = C64::new(roms.clone(), None, Chips::C64C).save_state("");
+    let mut other = C64::new(roms, None, Chips::C64);
+    other.load_state(&state).unwrap();
+    assert!(other.save_state("") == state);
 }

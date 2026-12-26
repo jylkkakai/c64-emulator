@@ -5,8 +5,10 @@
 use c64_core::cartridge::Cartridge;
 use c64_core::cia::CiaModel;
 use c64_core::drive::{Disk, ROM_SIZE};
-use c64_core::machine::C64;
+use c64_core::machine::{C64, Chips};
 use c64_core::memory::Roms;
+use c64_core::sid::SidModel;
+use c64_core::vic::VicModel;
 use c64_core::video::{FRAME_WIDTH, PALETTE};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -18,7 +20,7 @@ struct Test {
     cartridge: Option<PathBuf>,
     reference: Option<PathBuf>,
     disk: Option<PathBuf>,
-    cia_model: CiaModel,
+    chips: Chips,
     expected: Expected,
     limit: u64,
 }
@@ -38,21 +40,31 @@ fn read_tests(list: &str, folder: &Path) -> Vec<Test> {
         .map(|line| {
             let fields: Vec<&str> = line.split(',').collect();
             let folder = folder.join(fields[0]);
-            // The last field is a disk image, a cartridge or the newer CIA.
+            // The last field is a disk image, a cartridge or the newer version of a chip.
             let option = fields.get(4).copied();
             let is_cartridge = |file: &&str| file.ends_with(".crt");
             let cartridge = [fields[1]].into_iter().chain(option).find(is_cartridge);
-            let disk = option.filter(|option| *option != "cia-new" && !is_cartridge(option));
+            let disk = option.filter(|option| !option.ends_with("-new") && !is_cartridge(option));
+            let mut chips = Chips::C64;
+            match option {
+                Some("cia-new") => chips.cia = CiaModel::Mos6526A,
+                Some("vicii-new") => chips.vic = VicModel::Mos8565,
+                Some("sid-new") => chips.sid = SidModel::Mos8580,
+                _ => {}
+            }
+            // Many pictures were made with an old and a new chip.
+            let picture = match fields[2] {
+                "screenshot" => Some(format!("{}.png", fields[1])),
+                "screenshot-8565" => Some(format!("{}-8565.png", fields[1])),
+                _ => None,
+            };
             Test {
                 name: match option {
                     Some(option) => format!("{}/{} with {option}", fields[0], fields[1]),
                     None => format!("{}/{}", fields[0], fields[1]),
                 },
                 disk: disk.map(|disk| folder.join(disk)),
-                cia_model: match option {
-                    Some("cia-new") => CiaModel::Mos6526A,
-                    _ => CiaModel::Mos6526,
-                },
+                chips,
                 expected: match fields[2] {
                     "error" => Expected::Error,
                     "timeout" => Expected::Timeout,
@@ -60,8 +72,7 @@ fn read_tests(list: &str, folder: &Path) -> Vec<Test> {
                 },
                 program: (!is_cartridge(&fields[1])).then(|| folder.join(fields[1])),
                 cartridge: cartridge.map(|file| folder.join(file)),
-                reference: (fields[2] == "screenshot")
-                    .then(|| folder.join("references").join(format!("{}.png", fields[1]))),
+                reference: picture.map(|name| folder.join("references").join(name)),
                 limit: fields[3].parse().unwrap(),
             }
         })
@@ -111,7 +122,7 @@ fn run(
         Some(path) => Some(Cartridge::from_crt(&read(path)?)?),
         None => None,
     };
-    let mut c64 = C64::new(roms, cartridge, test.cia_model);
+    let mut c64 = C64::new(roms, cartridge, test.chips);
     if let Some(rom) = drive_rom {
         c64.connect_drive(rom);
         let disk = test.disk.as_ref().map(|path| {

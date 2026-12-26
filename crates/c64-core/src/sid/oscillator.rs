@@ -1,5 +1,6 @@
 //! A voice's oscillator and waveform selector.
 
+use super::SidModel;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
@@ -12,23 +13,61 @@ const TRIANGLE: u8 = 1;
 const SAWTOOTH: u8 = 2;
 const PULSE: u8 = 4;
 const NOISE: u8 = 8;
+const NOISE_PULSE: u8 = NOISE | PULSE;
 
 /// Which shift register bits make up the top eight bits of the noise output, highest first.
 const NOISE_BITS: [u8; 8] = [20, 18, 14, 11, 9, 5, 2, 0];
 
-/// Cycles the test bit must be held before the shift register starts filling with ones, and
-/// between the steps after that. It depends on the chip and its temperature.
-const NOISE_FADE_START: u32 = 35_000;
-const NOISE_FADE_STEP: u32 = 1_000;
-/// Likewise for the output when no waveform is selected.
-const OUTPUT_FADE_START: u32 = 182_000;
-const OUTPUT_FADE_STEP: u32 = 1_500;
+/// Cycles until something starts to change, and between the steps after that. They depend on the
+/// chip and its temperature.
+struct Fade {
+    start: u32,
+    step: u32,
+}
+
+impl SidModel {
+    /// How the shift register fills with ones while the test bit is held.
+    fn noise_fade(self) -> Fade {
+        match self {
+            SidModel::Mos6581 => Fade {
+                start: 35_000,
+                step: 1_000,
+            },
+            SidModel::Mos8580 => Fade {
+                start: 2_520_000,
+                step: 315_000,
+            },
+        }
+    }
+
+    /// How the output leaks away when no waveform is selected.
+    fn output_fade(self) -> Fade {
+        match self {
+            SidModel::Mos6581 => Fade {
+                start: 182_000,
+                step: 1_500,
+            },
+            SidModel::Mos8580 => Fade {
+                start: 4_400_000,
+                step: 50_000,
+            },
+        }
+    }
+
+    fn combined(self) -> &'static [Vec<u16>; 4] {
+        match self {
+            SidModel::Mos6581 => &COMBINED_6581,
+            SidModel::Mos8580 => &COMBINED_8580,
+        }
+    }
+}
 
 /// Combined waveforms connect the outputs of several selectors, so bits that are 0 pull down their
 /// neighbours. A bit stays 1 while the pulls on it add up to less than its strength.
 ///
-/// The values were fitted to recordings of $D41B from a real 6581, which come with the reSID test
-/// programs. The model gives the recorded value 99% of the time or more; other chips vary.
+/// The values were fitted to recordings of $D41B from a real 6581 and 8580, which come with the
+/// reSID test programs. The model gives the recorded value 99% of the time or more for the 6581,
+/// and 90 to 98% for the 8580. Other chips vary.
 struct Pull {
     /// By distance from the bit, starting with its direct neighbour.
     from_below: [f32; 11],
@@ -38,7 +77,7 @@ struct Pull {
     strength: [f32; 8],
 }
 
-const PULLS: [Pull; 4] = [
+const PULLS_6581: [Pull; 4] = [
     // Triangle and sawtooth.
     Pull {
         from_below: [8.61, 3.83, 4.46, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
@@ -67,9 +106,44 @@ const PULLS: [Pull; 4] = [
     },
 ];
 
-/// The result of each of [`PULLS`] for every input.
-static COMBINED: LazyLock<[Vec<u16>; 4]> =
-    LazyLock::new(|| PULLS.map(|pull| (0..0x1000).map(|input| pull.apply(input)).collect()));
+const PULLS_8580: [Pull; 4] = [
+    Pull {
+        from_below: [
+            10.0, 5.32, 0.91, 0.67, 0.22, 0.22, 0.22, 0.08, 0.0, 0.0, 0.0,
+        ],
+        from_above: [7.21, 6.41, 4.88, 0.76, 0.42, 0.16, 0.0, 0.0, 0.0, 0.0, 0.0],
+        strength: [6.1, 6.64, 6.78, 6.98, 7.13, 7.25, 4.7, 3.82],
+    },
+    Pull {
+        from_below: [
+            4.72, 2.92, 2.27, 1.38, 1.19, 0.9, 0.67, 0.56, 0.47, 0.36, 0.28,
+        ],
+        from_above: [5.48, 4.62, 3.94, 3.31, 2.74, 2.16, 1.65, 0.0, 0.0, 0.0, 0.0],
+        strength: [9.81, 9.79, 10.0, 9.93, 9.76, 9.77, 9.9, 9.36],
+    },
+    Pull {
+        from_below: [
+            4.55, 2.99, 2.15, 1.43, 1.02, 0.76, 0.55, 0.42, 0.27, 0.17, 0.21,
+        ],
+        from_above: [5.72, 5.17, 4.56, 4.09, 3.69, 3.37, 2.8, 0.0, 0.0, 0.0, 0.0],
+        strength: [8.79, 9.25, 9.77, 10.0, 9.81, 9.91, 9.95, 9.27],
+    },
+    Pull {
+        from_below: [
+            10.0, 6.78, 3.42, 2.18, 1.38, 1.16, 0.67, 0.43, 0.34, 0.21, 0.08,
+        ],
+        from_above: [7.62, 6.78, 5.85, 5.1, 4.11, 2.92, 2.56, 0.0, 0.0, 0.0, 0.0],
+        strength: [5.99, 6.8, 7.71, 8.19, 8.42, 8.73, 8.83, 7.07],
+    },
+];
+
+/// The result of each pull for every input.
+static COMBINED_6581: LazyLock<[Vec<u16>; 4]> = LazyLock::new(|| combine(PULLS_6581));
+static COMBINED_8580: LazyLock<[Vec<u16>; 4]> = LazyLock::new(|| combine(PULLS_8580));
+
+fn combine(pulls: [Pull; 4]) -> [Vec<u16>; 4] {
+    pulls.map(|pull| (0..0x1000).map(|input| pull.apply(input)).collect())
+}
 
 impl Pull {
     fn apply(&self, input: u16) -> u16 {
@@ -91,6 +165,7 @@ impl Pull {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Oscillator {
+    model: SidModel,
     pub(super) frequency: u16,
     pub(super) pulse_width: u16,
     control: u8,
@@ -105,13 +180,18 @@ pub(super) struct Oscillator {
     noise_delay: u8,
     noise_fade: u32,
     pulse_high: bool,
+    /// The selected waveforms, and what leaves the chip.
+    selected: u16,
     output: u16,
     output_fade: u32,
+    /// Triangle and sawtooth take a cycle longer on the 8580.
+    late: u16,
 }
 
 impl Oscillator {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(model: SidModel) -> Self {
         Oscillator {
+            model,
             frequency: 0,
             pulse_width: 0,
             control: 0,
@@ -122,8 +202,10 @@ impl Oscillator {
             noise_delay: 0,
             noise_fade: 0,
             pulse_high: true,
+            selected: 0,
             output: 0,
             output_fade: 0,
+            late: 0,
         }
     }
 
@@ -138,15 +220,15 @@ impl Oscillator {
         if value & TEST != 0 && before & TEST == 0 {
             self.accumulator = 0;
             self.noise_delay = 0;
-            self.noise_fade = NOISE_FADE_START;
+            self.noise_fade = self.model.noise_fade().start;
         } else if value & TEST == 0 && before & TEST != 0 {
-            if keeps_writing_back(old_waveform, self.waveform) {
+            if self.keeps_writing_back(old_waveform) {
                 self.write_back_noise();
             }
             self.shift_noise(!self.noise >> 17 & 1);
         }
         if self.waveform == 0 && old_waveform != 0 {
-            self.output_fade = OUTPUT_FADE_START;
+            self.output_fade = self.model.output_fade().start;
         }
     }
 
@@ -159,7 +241,7 @@ impl Oscillator {
                 if self.noise_fade == 0 {
                     self.noise |= (self.noise << 1 | 1) & 0x7F_FFFF;
                     if self.noise != 0x7F_FFFF {
-                        self.noise_fade = NOISE_FADE_STEP;
+                        self.noise_fade = self.model.noise_fade().step;
                     }
                 }
             }
@@ -202,25 +284,41 @@ impl Oscillator {
                 if self.output_fade == 0 {
                     self.output &= self.output >> 1;
                     if self.output != 0 {
-                        self.output_fade = OUTPUT_FADE_STEP;
+                        self.output_fade = self.model.output_fade().step;
                     }
                 }
             }
         } else {
-            let mut output = self.triangle_sawtooth(position, source_top_bit);
+            let current = self.triangle_sawtooth(position, source_top_bit);
+            let mut others = 0xFFF;
             if self.waveform & PULSE != 0 && !self.pulse_high {
-                output = 0;
+                others = 0;
             }
             if self.waveform & NOISE != 0 {
-                output &= self.noise_output();
+                others &= self.noise_output();
             }
-            self.output = output;
-
-            if self.waveform & SAWTOOTH != 0 && self.waveform != SAWTOOTH && output & 0x800 == 0 {
+            if self.waveform == NOISE_PULSE {
+                others = self.noise_pulse(others);
+            }
+            self.selected = current & others;
+            self.output = self.selected;
+            if self.model == SidModel::Mos8580 {
+                if self.waveform & (TRIANGLE | SAWTOOTH) != 0 {
+                    self.output = std::mem::replace(&mut self.late, current) & others;
+                }
+            } else if self.waveform & SAWTOOTH != 0
+                && self.waveform != SAWTOOTH
+                && self.selected & 0x800 == 0
+            {
                 // A combined waveform can pull down the oscillator's own top bit.
                 self.accumulator &= 0x7F_FFFF;
             }
-            if self.waveform > NOISE && self.control & TEST == 0 && self.noise_delay != 1 {
+            let allowed = match (self.model, self.waveform) {
+                // The pulse alone is too weak while the register rests.
+                (SidModel::Mos6581, NOISE_PULSE) => self.noise_delay > 1,
+                _ => self.waveform > NOISE && self.noise_delay != 1,
+            };
+            if allowed && self.control & TEST == 0 {
                 self.write_back_noise();
             }
         }
@@ -234,15 +332,20 @@ impl Oscillator {
             let falling = (position & 0x800 != 0) ^ ring;
             (if falling { !position } else { position }) << 1 & 0xFFF
         };
+        let combined = self.model.combined();
         match self.waveform & (TRIANGLE | SAWTOOTH | PULSE) {
             0 | PULSE => 0xFFF,
             TRIANGLE => triangle(),
             SAWTOOTH => position,
             // The triangle has no lowest bit that could pull.
-            5 => COMBINED[2][triangle() as usize | 1],
-            6 => COMBINED[1][position as usize],
-            3 => COMBINED[0][(position & triangle()) as usize],
-            _ => COMBINED[3][(position & triangle()) as usize],
+            5 => combined[2][triangle() as usize | 1],
+            6 => combined[1][position as usize],
+            // Recordings of the 8580 have bits that are 0 in the triangle.
+            both if self.model == SidModel::Mos8580 => {
+                combined[if both == 3 { 0 } else { 3 }][position as usize]
+            }
+            3 => combined[0][(position & triangle()) as usize],
+            _ => combined[3][(position & triangle()) as usize],
         }
     }
 
@@ -253,6 +356,16 @@ impl Oscillator {
             << 4
     }
 
+    /// Noise and pulse also pull down each other's bits.
+    fn noise_pulse(&self, noise: u16) -> u16 {
+        match self.model {
+            SidModel::Mos6581 if noise < 0xF00 => 0,
+            SidModel::Mos6581 => noise & noise << 1 & noise << 2,
+            SidModel::Mos8580 if noise < 0xFC0 => noise & noise << 1,
+            SidModel::Mos8580 => 0xFC0,
+        }
+    }
+
     fn shift_noise(&mut self, bit: u32) {
         self.noise = (self.noise << 1 | bit) & 0x7F_FFFF;
     }
@@ -260,16 +373,23 @@ impl Oscillator {
     /// Noise combined with another waveform clears bits in the shift register.
     fn write_back_noise(&mut self) {
         for (i, &bit) in NOISE_BITS.iter().enumerate() {
-            if self.output & 0x800 >> i == 0 {
+            if self.selected & 0x800 >> i == 0 {
                 self.noise &= !(1 << bit);
             }
         }
     }
-}
 
-/// Whether the output still reaches the shift register when the test bit is cleared.
-fn keeps_writing_back(old: u8, new: u8) -> bool {
-    let swapped = matches!((old & 3, new & 3), (1, 2) | (2, 1));
-    let excluded = new == NOISE || new == NOISE | PULSE || old == NOISE | PULSE;
-    old > NOISE && !excluded && !swapped
+    /// Whether the output still reaches the shift register when the test bit is cleared.
+    fn keeps_writing_back(&self, old: u8) -> bool {
+        let new = self.waveform;
+        old > NOISE
+            && match self.model {
+                SidModel::Mos6581 => {
+                    let swapped = matches!((old & 3, new & 3), (1, 2) | (2, 1));
+                    !matches!(new, NOISE | NOISE_PULSE) && old != NOISE_PULSE && !swapped
+                }
+                SidModel::Mos8580 if new == NOISE => old & 3 == 3,
+                SidModel::Mos8580 => old != NOISE_PULSE || matches!(new, 0x9 | 0xE),
+            }
+    }
 }

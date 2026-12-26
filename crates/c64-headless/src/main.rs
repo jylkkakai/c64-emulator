@@ -7,7 +7,7 @@ use c64_core::cia::CiaModel;
 use c64_core::cpu::{Cpu, FLAG_I, Pins, Registers};
 use c64_core::drive::Disk;
 use c64_core::keyboard::joystick;
-use c64_core::machine::C64;
+use c64_core::machine::{C64, Chips};
 use c64_core::tape::Tape;
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
@@ -27,6 +27,7 @@ Options:
 
 C64 options, carried out in the order given:
   --roms FOLDER      ROM images (default roms, or roms/open if that has none)
+  --c64c             use the chips of the later C64C
   --new-cia          use the later 6526A chips
   --cartridge FILE   start with a .crt file plugged in
   --frames N         run N frames; 50 are about a second
@@ -166,12 +167,12 @@ fn run(options: Options, out: &mut impl Write) -> Result<(), String> {
 fn run_c64(args: Vec<String>, out: &mut impl Write) -> Result<(), String> {
     let mut steps = Vec::new();
     let mut folder = c64_files::default_rom_folder();
-    let mut cia_model = CiaModel::Mos6526;
+    let mut chips = Chips::C64;
     let mut cartridge = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let value = match arg.as_str() {
-            "--text" | "--new-cia" | "--freeze" => String::new(),
+            "--text" | "--new-cia" | "--c64c" | "--freeze" => String::new(),
             "--cartridge" | "--disk" | "--wav" | "--roms" | "--dump" | "--joystick" | "--load"
             | "--frames" | "--type" | "--screenshot" | "--save-state" | "--load-state" => {
                 args.next().ok_or(format!("{arg} needs a value"))?
@@ -185,12 +186,14 @@ fn run_c64(args: Vec<String>, out: &mut impl Write) -> Result<(), String> {
             let data = std::fs::read(&value).map_err(|e| error(e.to_string()))?;
             cartridge = Some(Cartridge::from_crt(&data).map_err(error)?);
         } else if arg == "--new-cia" {
-            cia_model = CiaModel::Mos6526A;
+            chips.cia = CiaModel::Mos6526A;
+        } else if arg == "--c64c" {
+            chips = Chips::C64C;
         } else {
             steps.push((arg, value));
         }
     }
-    let mut c64 = C64::new(c64_files::load_roms(&folder)?, cartridge, cia_model);
+    let mut c64 = C64::new(c64_files::load_roms(&folder)?, cartridge, chips);
     if let Some(rom) = c64_files::load_drive_rom(&folder)? {
         c64.connect_drive(rom);
     }

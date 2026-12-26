@@ -1,7 +1,6 @@
 //! Saves a program with the original KERNAL, records the tape signal, and loads it again.
 
-use c64_core::cia::CiaModel;
-use c64_core::machine::C64;
+use c64_core::machine::{C64, Chips};
 use c64_core::tape::Tape;
 use std::path::Path;
 
@@ -23,7 +22,7 @@ fn a_saved_program_loads_again() {
         return;
     }
     let roms = c64_files::load_roms(&folder).unwrap();
-    let mut c64 = C64::new(roms.clone(), None, CiaModel::Mos6526);
+    let mut c64 = C64::new(roms.clone(), None, Chips::C64);
     run_until(&mut c64, "READY.", 500);
     c64.type_text("10 print \"from tape\"\nsave \"hello\"\n");
     run_until(&mut c64, "PRESS RECORD", 50);
@@ -53,7 +52,7 @@ fn a_saved_program_loads_again() {
         level = new;
     }
 
-    let mut c64 = C64::new(roms, None, CiaModel::Mos6526);
+    let mut c64 = C64::new(roms, None, Chips::C64);
     c64.start_tape(Tape::from_image(&image).unwrap()).unwrap();
     run_until(&mut c64, "FOUND HELLO", 1500);
     run_until(&mut c64, "\nFROM TAPE", 2500);

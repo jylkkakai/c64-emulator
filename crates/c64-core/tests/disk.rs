@@ -1,8 +1,7 @@
 //! Uses the disk drive from BASIC. Needs the original ROMs, including the drive's.
 
-use c64_core::cia::CiaModel;
 use c64_core::drive::Disk;
-use c64_core::machine::C64;
+use c64_core::machine::{C64, Chips};
 use std::path::Path;
 
 /// A machine with a blank, unformatted disk.
@@ -12,11 +11,7 @@ fn start() -> Option<C64> {
         println!("skipped: no original ROMs");
         return None;
     }
-    let mut c64 = C64::new(
-        c64_files::load_roms(&roms).unwrap(),
-        None,
-        CiaModel::Mos6526,
-    );
+    let mut c64 = C64::new(c64_files::load_roms(&roms).unwrap(), None, Chips::C64);
     c64.connect_drive(c64_files::load_drive_rom(&roms).unwrap().unwrap());
     let disk = Disk::from_image(&vec![0; 683 * 256]).unwrap();
     c64.memory.drive.as_mut().unwrap().insert(Some(disk));

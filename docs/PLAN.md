@@ -54,7 +54,8 @@ and the SingleStepTests cover the same ground.
 
 ## Known VIC-II gaps
 
-162 of the 168 VICE programs in `crates/c64-core/tests/vice-vicii.txt` pass. In the other six, the
+`crates/c64-core/tests/vice-vicii.txt` has 168 VICE programs for the 6569, of which 162 pass, and 32
+for the 8565, of which 27 pass. In the six for the 6569, the
 reference picture disagrees with the program, another program or the 6569:
 
 - `videomode-w`: the picture has the KERNAL's colours where the program sets its own.
@@ -66,24 +67,37 @@ reference picture disagrees with the program, another program or the 6569:
   needs a disturbed one.
 - `test-136-2a`: its readme says that the picture is right for the newer 8565, not for the 6569.
 
-Only the PAL 6569 is modelled. The later 8565 differs in some of these details, and even chips of
-the same type vary by a pixel in how fast the mode changes.
+The five for the 8565:
+
+- `fetchsplit`: 154 pixels in the cycle after both bits of the memory bank change at once. Its readme
+  says that real 8565s differ from each other there.
+- `vicii_reg_timing` (three programs) and `videomode-y`: 1 to 19 pixels at the edge of a cell when
+  extended colour mode ends. `modesplit` expects something else for the same change, and we follow
+  that one.
+
+Only PAL chips are modelled. Even chips of the same type vary by a pixel in how fast the mode
+changes.
 
 ## Known SID gaps
 
-Only the 6581 is modelled. 95 of the 100 VICE programs in `crates/c64-core/tests/vice-sid.txt`
-pass.
+`crates/c64-core/tests/vice-sid.txt` has 100 VICE programs for the 6581, of which 95 pass, and 65 for
+the 8580, of which 63 pass.
 
-- The other 5, in `vice-sid-failing.txt`, change the noise register through combined waveforms and
+- The other 7, in `vice-sid-failing.txt`, change the noise register through combined waveforms and
   the test bit, which hardly any program does.
 - Combined waveforms come from a model of how the bits pull each other down, fitted to the recordings
   in `resid-test/oscsample0-6581wf*.dat` and `oscsample1-*` (VICE test programs). It gives the
   recorded value for 98.9% of the oscillator positions with triangle and pulse, and at least 99.7%
-  with the others. Chips differ from each other here.
+  with the others. For the 8580, whose recordings are less regular, it is 94% with triangle and
+  sawtooth or triangle and pulse, 90% with sawtooth and pulse, and 98% with all three. Chips differ
+  from each other here.
 - The filter follows the circuit in the reSID project's documentation: the resonance and volume
   resistors, the cutoff transistors that loud signals open further, and the uneven converters. The
   cutoff curve is one measured chip. How far the amplifiers swing and how much they damp the
   resonance are estimates, and nothing here was compared with recordings of a real filter.
+- The 8580's analogue half is simpler and less well founded: a filter whose cutoff follows the
+  register in a straight line up to 12.5 kHz, even converters, and estimates for the resonance and
+  for how quiet samples played through the volume register are.
 - The paddle inputs always read as not connected.
 
 ## Known disk drive gaps

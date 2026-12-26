@@ -6,7 +6,7 @@
 
 use c64_core::cia::CiaModel;
 use c64_core::cpu::{FLAG_U, Registers};
-use c64_core::machine::C64;
+use c64_core::machine::{C64, Chips};
 use c64_core::memory::{Area, Roms};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -126,7 +126,11 @@ fn run(name: &str, model: CiaModel, roms: Roms) -> Result<(), String> {
     let prg = std::fs::read(&path)
         .map_err(|e| format!("{path}: {e}\nRun scripts/fetch-test-data.ps1 first."))?;
 
-    let mut c64 = C64::new(roms, None, model);
+    let chips = Chips {
+        cia: model,
+        ..Chips::C64
+    };
+    let mut c64 = C64::new(roms, None, chips);
     // The original KERNAL tests all of the memory first, which takes over two seconds.
     for _ in 0..4_000_000 {
         c64.tick();

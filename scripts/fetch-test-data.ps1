@@ -57,7 +57,8 @@ foreach ($source in 'VICII', 'SID', 'drive', 'CIA', 'CPU', 'interrupts', 'C64/ca
             $folder, $program, $kind, $null, $extra = $line -split ','
             "$folder/$program"
             if ($kind -eq 'screenshot') { "$folder/references/$program.png" }
-            if ($extra -and $extra -ne 'cia-new') { "$folder/$extra" }
+            if ($kind -eq 'screenshot-8565') { "$folder/references/$program-8565.png" }
+            if ($extra -and $extra -notlike '*-new') { "$folder/$extra" }
         }
     }
     Get-Files "$vice/$source" (Join-Path $root $name) ($files | Select-Object -Unique)

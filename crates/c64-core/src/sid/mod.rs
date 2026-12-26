@@ -1,4 +1,4 @@
-//! The SID 6581 sound chip.
+//! The SID sound chip.
 
 mod envelope;
 mod mixer;
@@ -13,11 +13,27 @@ use oscillator::Oscillator;
 use resampler::Resampler;
 use serde::{Deserialize, Serialize};
 
-/// Cycles until the last value on the chip's data bus has leaked away.
-const BUS_DECAY: u32 = 0x1D00;
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum SidModel {
+    /// In the original C64.
+    Mos6581,
+    /// In the C64C.
+    Mos8580,
+}
+
+impl SidModel {
+    /// Cycles until the last value on the chip's data bus has leaked away.
+    fn bus_decay(self) -> u32 {
+        match self {
+            SidModel::Mos6581 => 0x1D00,
+            SidModel::Mos8580 => 0xA2000,
+        }
+    }
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Sid {
+    model: SidModel,
     oscillators: [Oscillator; 3],
     envelopes: [Envelope; 3],
     mixer: Mixer,
@@ -30,11 +46,12 @@ pub struct Sid {
 }
 
 impl Sid {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(model: SidModel) -> Self {
         Sid {
-            oscillators: std::array::from_fn(|_| Oscillator::new()),
+            model,
+            oscillators: std::array::from_fn(|_| Oscillator::new(model)),
             envelopes: std::array::from_fn(|_| Envelope::new()),
-            mixer: Mixer::new(),
+            mixer: Mixer::new(model),
             resampler: None,
             bus: 0,
             bus_decay: 0,
@@ -46,7 +63,7 @@ impl Sid {
         let resampler = self.resampler.take();
         *self = Sid {
             resampler,
-            ..Sid::new()
+            ..Sid::new(self.model)
         };
     }
 
@@ -113,13 +130,13 @@ impl Sid {
             0x1C => self.envelopes[2].visible(),
             _ => return self.bus,
         };
-        self.bus_decay = BUS_DECAY;
+        self.bus_decay = self.model.bus_decay();
         self.bus
     }
 
     pub(crate) fn write(&mut self, register: u8, value: u8) {
         self.bus = value;
-        self.bus_decay = BUS_DECAY;
+        self.bus_decay = self.model.bus_decay();
         let register = register & 0x1F;
         match register {
             0x00..=0x14 => {

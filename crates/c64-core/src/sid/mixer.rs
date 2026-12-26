@@ -1,14 +1,16 @@
-//! The analogue half of the SID: filter, volume and the C64's output stage. This is an average
-//! 6581, after the circuit analysis and measurements published by the reSID project.
+//! The analogue half of the SID: filter, volume and the C64's output stage. These are an average
+//! 6581 and 8580, after the circuit analysis and measurements published by the reSID project.
 //!
 //! Signals are in volts from the operating point of the chip's amplifiers.
 
+use super::SidModel;
 use crate::machine::CLOCK_HZ;
 use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
+use std::sync::LazyLock;
 
-/// Cutoff frequency in Hz for some values of the 11-bit register. The jump at 1024 is real: the
-/// chip's converter isn't monotonic.
+/// Cutoff frequency in Hz of the 6581 for some values of the 11-bit register. The jump at 1024 is
+/// real: the chip's converter isn't monotonic.
 const CUTOFF: &[(u16, f32)] = &[
     (0, 220.0),
     (128, 230.0),
@@ -39,10 +41,13 @@ const CUTOFF: &[(u16, f32)] = &[
     (2047, 18000.0),
 ];
 
+/// On the 8580 the frequency simply follows the register.
+const CUTOFF_8580: &[(u16, f32)] = &[(0, 0.0), (2047, 12_500.0)];
+
 /// The filter becomes unstable above this frequency.
 const MAX_CUTOFF: f32 = 16_000.0;
 
-/// Cutoff is set by a transistor. For small signals it is a resistor, whose conductance grows with
+/// Cutoff of the 6581 is set by a transistor. For small signals it is a resistor, whose conductance grows with
 /// the control voltage above its threshold: by this many Hz for each volt.
 const HZ_PER_VOLT: f32 = 7_800.0;
 /// Cutoff register value where the control voltage reaches the threshold, and volts per step.
@@ -56,6 +61,9 @@ const EXTRA_DAMPING: f32 = 0.2;
 const LINEAR_SWING: f32 = 2.5;
 const MAX_SWING: f32 = 5.0;
 
+/// Damping of the 8580 without resonance. Every four settings divide it by the square root of 2.
+const FLAT_DAMPING_8580: f32 = std::f32::consts::SQRT_2;
+
 /// Resistor values that the resonance and volume bits switch, lowest bit first.
 const RESONANCE_RESISTORS: [f32; 4] = [7.0, 3.5, 2.0, 1.0];
 const VOLUME_RESISTORS: [f32; 4] = [8.75, 4.25, 2.0, 1.0];
@@ -65,17 +73,20 @@ const OUTPUT_LOW_PASS: f32 = 1e5 / CLOCK_HZ as f32;
 const OUTPUT_HIGH_PASS: f32 = 100.0 / CLOCK_HZ as f32;
 
 /// Range of one voice, and its level when silent, which the volume register scales too. That is
-/// how programs play samples through it.
+/// how programs play samples through it. The 8580 has hardly any, so they become very quiet.
 const VOICE_SWING: f32 = 1.5;
 const VOICE_LEVEL: f32 = VOICE_SWING / 2.0;
 const MIXER_LEVEL: f32 = -VOICE_SWING / 18.0;
-/// Waveform at which a 6581 voice is silent, as part of the full range.
+const VOICE_LEVEL_8580: f32 = VOICE_SWING / 60.0;
+/// Waveform at which a voice is silent, as part of the full range.
 const WAVE_ZERO: f32 = 0x380 as f32 / 4095.0;
+const WAVE_ZERO_8580: f32 = 0x800 as f32 / 4095.0;
 /// Loudest signal, for scaling to -1..1.
 const FULL_SCALE: f32 = 3.0 * VOICE_SWING;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Mixer {
+    model: SidModel,
     cutoff: u16,
     /// Cutoff as a step size per cycle for small signals, and the volts between the transistor's
     /// control voltage and its threshold.
@@ -93,24 +104,25 @@ pub(super) struct Mixer {
     low: f32,
     output_low: f32,
     output_high: f32,
-
-    #[serde(skip, default = "wave_levels")]
-    wave_levels: Vec<f32>,
-    #[serde(skip, default = "envelope_levels")]
-    envelope_levels: Vec<f32>,
 }
 
-fn wave_levels() -> Vec<f32> {
-    converter_levels(12)
+struct Converters {
+    wave: Vec<f32>,
+    envelope: Vec<f32>,
 }
 
-fn envelope_levels() -> Vec<f32> {
-    converter_levels(8)
-}
+/// Each model's converters.
+static CONVERTERS: LazyLock<[Converters; 2]> = LazyLock::new(|| {
+    [SidModel::Mos6581, SidModel::Mos8580].map(|model| Converters {
+        wave: converter_levels(12, model),
+        envelope: converter_levels(8, model),
+    })
+});
 
 impl Mixer {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(model: SidModel) -> Self {
         let mut mixer = Mixer {
+            model,
             cutoff: 0,
             step: 0.0,
             margin: 0.0,
@@ -123,8 +135,6 @@ impl Mixer {
             low: 0.0,
             output_low: 0.0,
             output_high: 0.0,
-            wave_levels: wave_levels(),
-            envelope_levels: envelope_levels(),
         };
         mixer.update_step();
         mixer.write_resonance(0);
@@ -143,8 +153,11 @@ impl Mixer {
 
     pub(super) fn write_resonance(&mut self, value: u8) {
         self.routing = value & 0x07;
-        // A set bit takes its resistor out of the damping path.
-        self.damping = EXTRA_DAMPING + conductance(!value >> 4, RESONANCE_RESISTORS);
+        self.damping = match self.model {
+            // A set bit takes its resistor out of the damping path.
+            SidModel::Mos6581 => EXTRA_DAMPING + conductance(!value >> 4, RESONANCE_RESISTORS),
+            SidModel::Mos8580 => FLAT_DAMPING_8580 * (-((value >> 4) as f32) / 8.0).exp2(),
+        };
     }
 
     pub(super) fn write_mode(&mut self, value: u8) {
@@ -153,9 +166,13 @@ impl Mixer {
     }
 
     fn update_step(&mut self) {
-        let i = CUTOFF.partition_point(|&(x, _)| x <= self.cutoff).max(1) - 1;
-        let (x0, y0) = CUTOFF[i];
-        let frequency = match CUTOFF.get(i + 1) {
+        let table = match self.model {
+            SidModel::Mos6581 => CUTOFF,
+            SidModel::Mos8580 => CUTOFF_8580,
+        };
+        let i = table.partition_point(|&(x, _)| x <= self.cutoff).max(1) - 1;
+        let (x0, y0) = table[i];
+        let frequency = match table.get(i + 1) {
             Some(&(x1, y1)) => y0 + (y1 - y0) * (self.cutoff - x0) as f32 / (x1 - x0) as f32,
             None => y0,
         };
@@ -165,10 +182,15 @@ impl Mixer {
 
     /// Runs one cycle. Each voice has a 12-bit waveform and an 8-bit envelope.
     pub(super) fn tick(&mut self, voices: [(u16, u8); 3]) -> f32 {
+        let converters = &CONVERTERS[self.model as usize];
+        let (wave_zero, voice_level) = match self.model {
+            SidModel::Mos6581 => (WAVE_ZERO, VOICE_LEVEL),
+            SidModel::Mos8580 => (WAVE_ZERO_8580, VOICE_LEVEL_8580),
+        };
         let (mut filtered, mut direct) = (0.0, 0.0);
         for (n, &(wave, envelope)) in voices.iter().enumerate() {
-            let wave = self.wave_levels[wave as usize] - WAVE_ZERO;
-            let signal = VOICE_SWING * wave * self.envelope_levels[envelope as usize] + VOICE_LEVEL;
+            let wave = converters.wave[wave as usize] - wave_zero;
+            let signal = VOICE_SWING * wave * converters.envelope[envelope as usize] + voice_level;
             if self.routing & 1 << n != 0 {
                 filtered += signal;
             } else if n != 2 || self.mode & 0x08 == 0 {
@@ -193,11 +215,14 @@ impl Mixer {
 
     /// How far a signal moves the next stage in one cycle.
     ///
-    /// The transistor's gate gets the average of the control voltage and the signal, which cancels
+    /// On the 8580 this is an ordinary resistance. On the 6581, the transistor's gate gets the average of the control voltage and the signal, which cancels
     /// its curved response while the signal is small. A signal of more than twice the margin
     /// leaves that range at one end, and more current flows. This is why loud notes open the
     /// filter of a 6581, most of all at low cutoff frequencies.
     fn through_transistor(&self, signal: f32) -> f32 {
+        if self.model == SidModel::Mos8580 {
+            return self.step * signal;
+        }
         let excess = (signal.abs() / 2.0 - self.margin).max(0.0);
         let extra = TAU * HZ_PER_VOLT / CLOCK_HZ as f32 / 2.0 * excess * excess;
         self.step * signal + extra.copysign(signal)
@@ -224,9 +249,15 @@ fn conductance(bits: u8, resistors: [f32; 4]) -> f32 {
 
 /// Output of a digital to analogue converter for every input, from 0 to 1. It is a ladder of
 /// resistors R with a resistor 2R to each bit. On the 6581 these don't match well, and the one
-/// that should end the ladder is missing, so the steps are uneven.
-fn converter_levels(bits: u32) -> Vec<f32> {
+/// that should end the ladder is missing, so the steps are uneven. The 8580 is as it should be.
+fn converter_levels(bits: u32, model: SidModel) -> Vec<f32> {
     const BIT_RESISTOR: f64 = 2.2;
+    if model == SidModel::Mos8580 {
+        let highest = ((1u32 << bits) - 1) as f32;
+        return (0..1u32 << bits)
+            .map(|value| value as f32 / highest)
+            .collect();
+    }
     (0..1u32 << bits)
         .map(|value| {
             let bit = |n: u32| (value >> n & 1) as f64;

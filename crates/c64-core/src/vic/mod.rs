@@ -93,8 +93,18 @@ impl Sprite {
     }
 }
 
+/// Versions of the PAL chip.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum VicModel {
+    /// In the original C64.
+    Mos6569,
+    /// In the C64C.
+    Mos8565,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Vic {
+    model: VicModel,
     #[serde(with = "crate::state::bytes")]
     registers: [u8; 0x40],
     raster: u16,
@@ -156,8 +166,9 @@ pub(crate) struct Vic {
 }
 
 impl Vic {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(model: VicModel) -> Self {
         Vic {
+            model,
             registers: [0; 0x40],
             raster: 0,
             cycle: 0,
@@ -284,6 +295,7 @@ impl Vic {
                 return;
             }
             SPRITE_EXPAND_Y => self.write_expand_y(value),
+            0x20..=0x2E => self.pixels.written_color = Some(register as u8 - 0x20),
             _ => {}
         }
         self.registers[register] = value;
@@ -316,7 +328,11 @@ impl Vic {
         self.light_pen_triggered = true;
         // The chip ignores the light pen in the last line, except in its first cycle.
         if self.raster != LINES - 1 || self.cycle == 1 && !self.wrapping {
-            let x = draw::beam_x(self.cycle) + 4;
+            let delay = match self.model {
+                VicModel::Mos6569 => 4,
+                VicModel::Mos8565 => 2,
+            };
+            let x = draw::beam_x(self.cycle) + delay;
             self.light_pen = ((x / 2) as u8, self.raster as u8);
             self.irq_flags |= IRQ_LIGHT_PEN;
         }
@@ -407,10 +423,17 @@ impl Vic {
             }
             16..=55 => {
                 let control_1 = self.registers[CONTROL_1];
+                let control_1 = match self.model {
+                    VicModel::Mos6569 => control_1,
+                    VicModel::Mos8565 => self.old_control_1,
+                };
                 let mut addr = self.pattern_address(control_1);
                 // In the cycle after a mode ends, some address lines still have their old state.
                 // RAM latches them early in the cycle, and the ROM follows them to the end.
-                let ending = self.old_control_1 & !control_1;
+                let ending = match self.model {
+                    VicModel::Mos6569 => self.old_control_1 & !control_1,
+                    VicModel::Mos8565 => 0,
+                };
                 let rom = bus.is_character_rom(addr);
                 if ending & BMM != 0 {
                     let old = self.pattern_address(self.old_control_1);

@@ -2,10 +2,10 @@
 
 use crate::bus::Bus;
 use crate::cartridge::{Cartridge, IoPage};
-use crate::cia::{Cia, CiaModel};
+use crate::cia::Cia;
 use crate::drive::{Drive, SerialLines};
 use crate::keyboard::Keyboard;
-use crate::machine::TOD_PERIOD;
+use crate::machine::{Chips, TOD_PERIOD};
 use crate::sid::Sid;
 use crate::tape::Datasette;
 use crate::vic::{Vic, VicBus};
@@ -168,17 +168,17 @@ pub struct Memory {
 }
 
 impl Memory {
-    pub(crate) fn new(roms: Roms, cartridge: Option<Cartridge>, model: CiaModel) -> Self {
+    pub(crate) fn new(roms: Roms, cartridge: Option<Cartridge>, chips: Chips) -> Self {
         Memory {
             ram: Box::new([0; 0x10000]),
             keyboard: Keyboard::default(),
             restore_key: false,
-            cia1: Cia::new(model, TOD_PERIOD),
-            cia2: Cia::new(model, TOD_PERIOD),
-            sid: Sid::new(),
+            cia1: Cia::new(chips.cia, TOD_PERIOD),
+            cia2: Cia::new(chips.cia, TOD_PERIOD),
+            sid: Sid::new(chips.sid),
             drive: None,
             datasette: Datasette::default(),
-            vic: Vic::new(),
+            vic: Vic::new(chips.vic),
             cycle: 0,
             cartridge,
             writes_in_a_row: 0,
@@ -190,9 +190,9 @@ impl Memory {
     }
 
     /// The RESET line: RAM keeps its contents, everything else starts over.
-    pub(crate) fn reset(&mut self, model: CiaModel) {
-        self.cia1 = Cia::new(model, TOD_PERIOD);
-        self.cia2 = Cia::new(model, TOD_PERIOD);
+    pub(crate) fn reset(&mut self, chips: Chips) {
+        self.cia1 = Cia::new(chips.cia, TOD_PERIOD);
+        self.cia2 = Cia::new(chips.cia, TOD_PERIOD);
         self.sid.reset();
         if let Some(drive) = &mut self.drive {
             drive.reset();
@@ -200,7 +200,7 @@ impl Memory {
         if let Some(cartridge) = &mut self.cartridge {
             cartridge.reset();
         }
-        self.vic = Vic::new();
+        self.vic = Vic::new(chips.vic);
         self.port = CpuPort::new();
     }
 
@@ -490,7 +490,7 @@ mod tests {
             kernal: Box::new([0xEE; 0x2000]),
             character: Box::new([0xCC; 0x1000]),
         };
-        Memory::new(roms, cartridge, CiaModel::Mos6526)
+        Memory::new(roms, cartridge, Chips::C64)
     }
 
     #[test]

@@ -10,7 +10,7 @@ struct Setup {
 impl Setup {
     /// Text screen at $0400 filled with character 1, whose rows are $80 to $87.
     fn new(control1: u8, control2: u8) -> Self {
-        let mut vic = Vic::new();
+        let mut vic = Vic::new(VicModel::Mos6569);
         vic.write(0x11, control1);
         vic.write(0x16, control2);
         vic.write(0x18, 0x14);

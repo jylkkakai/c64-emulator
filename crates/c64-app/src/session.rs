@@ -2,14 +2,15 @@
 
 use crate::disks::{Disks, replace};
 use c64_core::cartridge::Cartridge;
-use c64_core::cia::CiaModel;
 use c64_core::drive::ROM_SIZE;
-use c64_core::machine::C64;
+use c64_core::machine::{C64, Chips};
 use c64_core::memory::Roms;
 use c64_core::tape::Tape;
 use std::path::{Path, PathBuf};
 
-pub struct RomSet {
+/// What the machine is made of.
+pub struct Hardware {
+    pub chips: Chips,
     pub roms: Roms,
     pub drive: Option<Box<[u8; ROM_SIZE]>>,
 }
@@ -66,7 +67,7 @@ fn read_tape(file: &Path) -> Result<Tape, String> {
 impl Session {
     /// Switches on a new machine and starts the files: at most one program and one cartridge,
     /// and any number of disks and tapes.
-    pub fn start(roms: &RomSet, files: &[PathBuf]) -> Result<Self, String> {
+    pub fn start(hardware: &Hardware, files: &[PathBuf]) -> Result<Self, String> {
         let (mut program, mut cartridge) = (None, None);
         let (mut disks, mut tapes) = (Vec::new(), Vec::new());
         for file in files {
@@ -90,7 +91,7 @@ impl Session {
                 ));
             }
         }
-        if roms.drive.is_none() && !disks.is_empty() {
+        if hardware.drive.is_none() && !disks.is_empty() {
             return Err("Disks need the drive's ROM, dos1541.bin".into());
         }
 
@@ -107,8 +108,8 @@ impl Session {
             }
             None => None,
         };
-        let mut c64 = C64::new(roms.roms.clone(), inserted, CiaModel::Mos6526);
-        if let Some(rom) = &roms.drive {
+        let mut c64 = C64::new(hardware.roms.clone(), inserted, hardware.chips);
+        if let Some(rom) = &hardware.drive {
             c64.connect_drive(rom.clone());
         }
         let disks = Disks::new(disks);

@@ -10,7 +10,11 @@ fn run(sid: &mut Sid, cycles: u32) {
 
 /// A chip playing one note at full volume, past its attack.
 fn playing(control: u8, frequency: u16) -> Sid {
-    let mut sid = Sid::new();
+    playing_on(SidModel::Mos6581, control, frequency)
+}
+
+fn playing_on(model: SidModel, control: u8, frequency: u16) -> Sid {
+    let mut sid = Sid::new(model);
     sid.set_sample_rate(RATE as f64);
     let [low, high] = frequency.to_le_bytes();
     for (register, value) in [
@@ -105,20 +109,42 @@ fn low_pass_filter_removes_overtones() {
     assert!(filtered < open / 10.0, "{open} -> {filtered}");
 }
 
-/// Changing the volume makes sound without any voice, which programs use to play samples.
+/// Changing the volume makes sound without any voice, which programs use to play samples. The
+/// 8580 is much quieter at it.
 #[test]
 fn volume_register_plays_samples() {
-    let mut sid = Sid::new();
-    sid.set_sample_rate(RATE as f64);
-    // The envelopes start at a random level, so let them fall first.
-    run(&mut sid, 100_000);
-    sid.take_samples();
-    for i in 0..1000 {
-        sid.write(0x18, if i % 2 == 0 { 0x0F } else { 0x00 });
-        run(&mut sid, 985);
+    let loudness = |model| {
+        let mut sid = Sid::new(model);
+        sid.set_sample_rate(RATE as f64);
+        // The envelopes start at a random level, so let them fall first.
+        run(&mut sid, 100_000);
+        sid.take_samples();
+        for i in 0..1000 {
+            sid.write(0x18, if i % 2 == 0 { 0x0F } else { 0x00 });
+            run(&mut sid, 985);
+        }
+        level(&sid.take_samples(), 500.1)
+    };
+    let (old, new) = (loudness(SidModel::Mos6581), loudness(SidModel::Mos8580));
+    assert!(old > 0.05, "{old}");
+    assert!((0.0..old / 10.0).contains(&new), "{old} {new}");
+}
+
+#[test]
+fn both_models_are_about_as_loud() {
+    let loudness = |model| level(&record(&mut playing_on(model, 0x21, 7493), 1), 440.03);
+    let ratio = loudness(SidModel::Mos8580) / loudness(SidModel::Mos6581);
+    assert!((0.7..1.4).contains(&ratio), "{ratio}");
+}
+
+/// The 8580's cutoff frequency follows the register in a straight line, 12.5 kHz at the most.
+#[test]
+fn cutoff_of_the_8580() {
+    for (cutoff, hz) in [(0x10u8, 782.0), (0x20, 1564.0), (0x40, 3127.0)] {
+        let frequency = (hz * (1 << 24) as f64 / crate::machine::CLOCK_HZ as f64) as u16;
+        let gain = filter_gain_on(SidModel::Mos8580, cutoff, 0, 15, frequency);
+        assert!((0.6..0.8).contains(&gain), "{cutoff:02X}: {gain}");
     }
-    let samples = sid.take_samples();
-    assert!(level(&samples, 500.1) > 0.05);
 }
 
 /// Values that a real 6581 gives, from the recordings of the reSID test programs.
@@ -142,7 +168,7 @@ fn combined_waveforms_match_a_real_chip() {
         (0x70, 0x7FF, 0x7F),
         (0x70, 0x5FF, 0x00),
     ] {
-        let mut sid = Sid::new();
+        let mut sid = Sid::new(SidModel::Mos6581);
         // Clear the oscillator, then let it run to the position.
         sid.write(0x12, 0x08);
         run(&mut sid, 2);
@@ -156,7 +182,11 @@ fn combined_waveforms_match_a_real_chip() {
 
 /// Fraction of a tone that comes through the low-pass filter.
 fn filter_gain(cutoff: u8, resonance: u8, sustain: u8, frequency: u16) -> f64 {
-    let mut sid = playing(0x11, frequency);
+    filter_gain_on(SidModel::Mos6581, cutoff, resonance, sustain, frequency)
+}
+
+fn filter_gain_on(model: SidModel, cutoff: u8, resonance: u8, sustain: u8, frequency: u16) -> f64 {
+    let mut sid = playing_on(model, 0x11, frequency);
     let hz = frequency as f64 * crate::machine::CLOCK_HZ as f64 / (1 << 24) as f64;
     sid.write(6, sustain << 4);
     run(&mut sid, 500_000);
@@ -189,7 +219,13 @@ fn loud_voices_open_the_filter() {
 /// The filter feeds back into itself, so bad settings could make it run away.
 #[test]
 fn stays_in_range_with_any_settings() {
-    let mut sid = Sid::new();
+    for model in [SidModel::Mos6581, SidModel::Mos8580] {
+        stays_in_range(model);
+    }
+}
+
+fn stays_in_range(model: SidModel) {
+    let mut sid = Sid::new(model);
     sid.set_sample_rate(RATE as f64);
     let mut random = 1u32;
     for _ in 0..20_000 {

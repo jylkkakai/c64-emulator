@@ -5,3 +5,8 @@ videomode/videomode-v.prg
 videomode/videomode-w.prg
 videomode/videomode-x.prg
 videomode/videomode-y.prg
+split-tests/fetchsplit/fetchsplit.prg with vicii-new
+vicii_timing/vicii_reg_timing-a5.prg with vicii-new
+vicii_timing/vicii_reg_timing-ff.prg with vicii-new
+vicii_timing/vicii_reg_timing.prg with vicii-new
+videomode/videomode-y.prg with vicii-new

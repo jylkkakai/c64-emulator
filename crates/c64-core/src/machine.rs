@@ -7,7 +7,9 @@ use crate::cpu::{Cpu, Pins};
 use crate::drive::{Disk, Drive, ROM_SIZE};
 use crate::keyboard::Key;
 use crate::memory::{Memory, Roms};
+use crate::sid::SidModel;
 use crate::tape::Tape;
+use crate::vic::VicModel;
 use serde::{Deserialize, Serialize};
 
 // PAL timing.
@@ -24,21 +26,44 @@ const BASIC_START: u16 = 0x0801;
 pub struct C64 {
     pub cpu: Cpu,
     pub memory: Memory,
-    cia_model: CiaModel,
+    chips: Chips,
+}
+
+/// The versions of the chips, which changed over the years.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Chips {
+    pub cia: CiaModel,
+    pub vic: VicModel,
+    pub sid: SidModel,
+}
+
+impl Chips {
+    /// The original C64.
+    pub const C64: Chips = Chips {
+        cia: CiaModel::Mos6526,
+        vic: VicModel::Mos6569,
+        sid: SidModel::Mos6581,
+    };
+    /// The later model with the flat case.
+    pub const C64C: Chips = Chips {
+        cia: CiaModel::Mos6526A,
+        vic: VicModel::Mos8565,
+        sid: SidModel::Mos8580,
+    };
 }
 
 impl C64 {
-    pub fn new(roms: Roms, cartridge: Option<Cartridge>, cia_model: CiaModel) -> Self {
+    pub fn new(roms: Roms, cartridge: Option<Cartridge>, chips: Chips) -> Self {
         C64 {
             cpu: Cpu::new(),
-            memory: Memory::new(roms, cartridge, cia_model),
-            cia_model,
+            memory: Memory::new(roms, cartridge, chips),
+            chips,
         }
     }
 
     pub fn reset(&mut self) {
         self.cpu.reset();
-        self.memory.reset(self.cia_model);
+        self.memory.reset(self.chips);
     }
 
     /// Connects a 1541 as device 8.
