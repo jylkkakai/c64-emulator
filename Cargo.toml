@@ -5,6 +5,7 @@ members = ["crates/c64-app", "crates/c64-core", "crates/c64-files", "crates/c64-
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+license = "GPL-3.0-or-later"
 
 # The CPU suites run millions of instructions, so optimise debug and test builds too.
 [profile.dev]

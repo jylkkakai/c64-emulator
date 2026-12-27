@@ -10,6 +10,7 @@ use std::sync::LazyLock;
 
 /// Cutoff frequency in Hz of the 6581 for some values of the 11-bit register. The jump at 1024 is
 /// real: the chip's converter isn't monotonic.
+/// The values are from reSID, Copyright (C) Dag Lem, GPL-2.0-or-later.
 const CUTOFF: &[(u16, f32)] = &[
     (0, 220.0),
     (128, 230.0),

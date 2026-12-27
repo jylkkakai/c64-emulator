@@ -220,3 +220,14 @@ cargo run -p c64-headless -- --load program.bin@1000 --pc 1000 --until-trap --tr
 ```
 
 Addresses are hexadecimal. Run it with an unknown option, such as `--help`, to list them all.
+
+## Licence and credits
+
+Copyright (C) 2026 Kai Jylkkä. Free to use, change and share under the
+[GNU General Public License](LICENSE), version 3 or (at your option) any later version. If you distribute
+a changed version, you must share its source code under the same licence. There is no warranty.
+
+The sound emulation builds on [reSID](http://www.zimmers.net/anonftp/pub/cbm/crossplatform/emulators/resid/)
+by Dag Lem, which is under the GNU General Public License, version 2 or later: the 6581's filter cutoff
+table is from reSID, and the filter and envelopes follow its published analysis. Some details of the NTSC
+video timing come from [VICE](https://vice-emu.sourceforge.io), also under that licence.

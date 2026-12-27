@@ -2,6 +2,7 @@
 name = "c64-files"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 c64-core = { path = "../c64-core" }
